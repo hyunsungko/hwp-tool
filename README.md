@@ -15,7 +15,7 @@ Read, edit, create and convert Korean HWP/HWPX documents — from Claude Code or
 | Markdown → 보고서 모양 한글 문서 | `write 글.md -o 보고서.hwp --engine direct` | 아니오 (.hwp 쓰기는 윈도) |
 | Markdown → 2단 논문 모양 | `write 글.md -o 논문.hwp --engine direct --style paper` | 아니오 |
 | 줄 끝 낱말 잘림 다듬기 | `write … --polish` | 예 |
-| 내용 읽기 (Markdown, 표 유지 — 병합 칸·안쪽 표는 HTML 표) | `read 파일.hwp` | 아니오 |
+| 내용 읽기 (Markdown, 표 유지 — 병합 칸·안쪽 표는 HTML 표. 자동 번호·글머리표를 살리고, 머리말·꼬리말은 `> 머리말:`로 따로, 각주는 `[^1]`) | `read 파일.hwp` | 아니오 |
 | HWP 3·HWPML·PDF·XLS(X)·DOCX·PPTX·그림(OCR) 읽기, RAG용 청크(`--format chunks`) | `read 파일.pdf` | 아니오 (Node.js 20+, kordoc) |
 | 두 문서 글 비교 (문단·표 칸 단위, 띄어쓰기만 다른 곳은 따로 셈) | `diff 원본 새파일` | 아니오 |
 | 공문서 표기법 검수 · 개인정보 마스킹 | `lint`·`redact` | 아니오 (Node.js 20+, kordoc) |

@@ -14,7 +14,11 @@ def units(blocks):
     """read 결과 블록 → [(자리, 글)]"""
     out, para, tbl = [], 0, 0
     for kind, value in blocks:
-        if kind in ("p", "md"):
+        if kind in ("header", "footer", "note"):   # 머리말·꼬리말·각주는 그 이름을 자리로
+            name = {"header": "머리말", "footer": "꼬리말"}.get(kind, "각주")
+            if str(value[1]).strip():
+                out.append((f"{name} {value[0]}" if kind == "note" else value[0], _ws.sub(" ", value[1]).strip()))
+        elif kind in ("p", "md"):
             for line in str(value).split("\n"):
                 para += 1
                 if line.strip():

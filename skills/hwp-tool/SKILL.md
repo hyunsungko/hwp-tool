@@ -23,7 +23,7 @@ description: "HWP·HWPX(한글 문서)를 읽고·고치고·새로 쓰고·바�
 ## 명령
 | 하고 싶은 일 | 명령 | 한컴 필요 |
 |---|---|---|
-| 내용 읽기(Markdown, 표 유지) | `read 파일 [-o 결과.md] [--format md\|text\|json\|chunks]` — 병합 칸·안쪽 표가 있는 표는 HTML 표(rowspan·colspan), 한 칸 겉치레 표는 글로, JSON은 `병합`. HWP 3·HWPML·PDF·XLS(X)·DOCX·PPTX·그림은 kordoc으로 저절로. `chunks` = RAG용 구조 청크(kordoc) | 아니오 |
+| 내용 읽기(Markdown, 표 유지) | `read 파일 [-o 결과.md] [--format md\|text\|json\|chunks]` — 병합 칸·안쪽 표가 있는 표는 HTML 표(rowspan·colspan), 한 칸 겉치레 표는 글로, JSON은 `병합`. 자동 번호·글머리표는 한글이 그리는 글(「1.」「가.」「●」)로 문단 앞에, 머리말·꼬리말은 본문 밖 `> 머리말: …`, 각주·미주는 그 자리에 `[^1]`·끝에 `[^1]: …`(JSON 종류 `header`·`footer`·`note`). HWP 3·HWPML·PDF·XLS(X)·DOCX·PPTX·그림은 kordoc으로 저절로. `chunks` = RAG용 구조 청크(kordoc) | 아니오 |
 | 두 문서 글 비교(문단·표 칸 단위) | `diff 원본 새파일 [--json] [-o 결과]` — 빈칸을 뺀 글자로 맞대어 띄어쓰기만 다른 곳은 「띄어쓰기만」으로 따로 센다. 표 칸은 「표2 3행 1칸」처럼 주소로. HWP·HWPX를 섞어도 된다. kordoc의 비교는 `kordoc compare` | 아니오 |
 | 공문서 표기 검수 · 개인정보 마스킹 | `lint 파일` · `redact 파일 …` (kordoc 인자 그대로, 위반이 있으면 종료 코드 1) | 아니오 |
 | 그 밖의 kordoc 명령 | `kordoc <명령> …` (generate·patch·seal·tables·crop·profile·levels·validate …) | 아니오 |
