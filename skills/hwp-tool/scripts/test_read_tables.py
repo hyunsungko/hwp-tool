@@ -39,7 +39,7 @@ def main():
     code, out, err = run("kordoc", "--version")
     check(f"kordoc {hwp_tool.KORDOC_VERSION} 고정", code == 0 and out.strip() == hwp_tool.KORDOC_VERSION, out + err)
     code, out, err = run("diff", FORM, FORM)
-    check("diff(같은 문서) 차이 없음", code == 0 and "변경 0" in out, out + err)
+    check("diff(같은 문서) 차이 없음", code == 0 and "바뀜 0곳" in out, out + err)
     print("모두 통과" if ok else "실패 있음")
     return 0 if ok else 1
 

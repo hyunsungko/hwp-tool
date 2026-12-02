@@ -67,6 +67,10 @@ def to_markdown(blocks):
     for kind, value in blocks:
         if kind in ("p", "md"):          # md = kordoc이 읽은 Markdown 그대로
             out.append(value)
+        elif kind in ("header", "footer"):   # 머리말·꼬리말: 본문과 섞이지 않게 표시해 앞뒤에
+            out += ["", f"> {value[0]}: {value[1]}", ""]
+        elif kind == "note":                 # 각주·미주: Markdown 각주 꼴, 본문에는 [^번호]
+            out += ["", f"[^{value[0]}]: {value[1]}"]
         elif isinstance(value, Table) and value.rich:
             out += ["", table_html(value), ""]
         else:
@@ -89,6 +93,10 @@ def to_text(blocks):
     for kind, value in blocks:
         if kind == "p":
             out.append(value)
+        elif kind in ("header", "footer"):
+            out.append(f"{value[0]}: {value[1]}")
+        elif kind == "note":
+            out.append(f"[^{value[0]}]: {value[1]}")
         elif kind == "md":
             out.append(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", " ", re.sub(r"</t[dh]>", "\t", value))))
         else:
@@ -186,13 +194,15 @@ def read_hwp5(path):
     # 296/341이었다(변환기 길 339/341).
     import hwp5_to_hwpx
     from lxml import etree
+    conv = hwp5_to_hwpx.Conv(path)   # 번호 정의는 변환기가 만든 header XML에서(HWPX의 header.xml과 같은 모양)
+    ctx = Heads(etree.fromstring(conv.header().encode("utf-8")))
     blocks, n = [], 0
-    for xml in hwp5_to_hwpx.Conv(path).sections_xml():
+    for xml in conv.sections_xml():
         n += 1
         for p in etree.fromstring(xml.encode("utf-8")).findall(f"{HP}p"):
-            blocks += hwpx_para(p)
+            blocks += hwpx_para(p, ctx)
     info.update(구역=n)
-    return blocks, info
+    return ctx.wrap(blocks), info
 
 
 # ───────────────────────── HWPX 직접 해석 ─────────────────────────
@@ -206,16 +216,172 @@ def read_hwpx(path):
                        key=lambda n: int(re.search(r"(\d+)", n).group(1)))
         if not names:
             raise ValueError("HWPX 형식이 아님(Contents/section*.xml 없음)")
+        ctx = Heads(etree.fromstring(z.read("Contents/header.xml")) if "Contents/header.xml" in z.namelist() else None)
         blocks = []
         for n in names:
             root = etree.fromstring(z.read(n))
             for p in root.findall(f"{HP}p"):
-                blocks += hwpx_para(p)
-    return blocks, {"형식": "HWPX", "구역": len(names)}
+                blocks += hwpx_para(p, ctx)
+    return ctx.wrap(blocks), {"형식": "HWPX", "구역": len(names)}
 
 
-def hwpx_para(p):
-    text, extra = [], []
+def _local(el):
+    return el.tag.split("}")[-1] if isinstance(el.tag, str) else ""
+
+
+def _roman(n):
+    out = ""
+    for v, s in ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+                 (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while n >= v:
+            out, n = out + s, n - v
+    return out
+
+
+def _circled_digit(n):
+    if 1 <= n <= 20:
+        return chr(0x2460 + n - 1)
+    if 21 <= n <= 35:
+        return chr(0x3251 + n - 21)
+    if 36 <= n <= 50:
+        return chr(0x32B1 + n - 36)
+    return str(n)
+
+
+def _cycle(chars):
+    return lambda n: chars[(n - 1) % len(chars)] if n >= 1 else str(n)
+
+
+# 번호 모양(OWPML numFormat) → 숫자를 글로. 모르는 모양은 아라비아 숫자로 쓴다.
+NUM_FORMATS = {
+    "DIGIT": str, "CIRCLED_DIGIT": _circled_digit,
+    "ROMAN_CAPITAL": _roman, "ROMAN_SMALL": lambda n: _roman(n).lower(),
+    "LATIN_CAPITAL": _cycle("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), "LATIN_SMALL": _cycle("abcdefghijklmnopqrstuvwxyz"),
+    "CIRCLED_LATIN_CAPITAL": _cycle("".join(chr(0x24B6 + i) for i in range(26))),
+    "CIRCLED_LATIN_SMALL": _cycle("".join(chr(0x24D0 + i) for i in range(26))),
+    "HANGUL_SYLLABLE": _cycle("가나다라마바사아자차카타파하"),
+    "CIRCLED_HANGUL_SYLLABLE": _cycle("".join(chr(0x326E + i) for i in range(14))),
+    "HANGUL_JAMO": _cycle("ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"),
+    "CIRCLED_HANGUL_JAMO": _cycle("".join(chr(0x3260 + i) for i in range(14))),
+    "HANGUL_PHONETIC": _cycle("일이삼사오육칠팔구십"),
+    "IDEOGRAPH": _cycle("一二三四五六七八九十"),
+    "CIRCLED_IDEOGRAPH": _cycle("".join(chr(0x3280 + i) for i in range(10))),
+}
+PAGE_TYPES = {"EVEN": "짝수 쪽", "ODD": "홀수 쪽"}
+# 한글 기본 글머리표는 기호 글꼴(Wingdings·Symbol)의 글자 번호를 사용자 정의 영역(U+F0xx)에 담는다. 그대로 두면 읽을 수 없는
+# 글자가 되므로 흔한 것은 같은 모양의 유니코드로, 나머지 사용자 정의 영역 글자는 「•」로 쓴다.
+BULLET_PUA = {0xF06C: "●", 0xF06E: "■", 0xF075: "◆", 0xF0A7: "▪", 0xF0B7: "•", 0xF0D8: "➢", 0xF0FC: "✓"}
+
+
+def bullet_char(c):
+    return "".join(BULLET_PUA.get(ord(x), "•") if 0xE000 <= ord(x) <= 0xF8FF else x for x in c)
+
+
+class Heads:
+    """문서 하나를 읽는 동안의 상태.
+
+    - 문단 번호·글머리표: 문단은 paraPrIDRef로 문단 모양을 가리키고, 문단 모양의 heading(type NUMBER·BULLET·OUTLINE,
+      idRef, level)이 header의 numbering(수준별 paraHead: start·numFormat·글 틀 「^1.」)이나 bullet(char)을 가리킨다.
+      번호는 글에 들어 있지 않고 한글이 그릴 때 센다. 그래서 여기서 문서 순서대로 센다.
+    - 머리말·꼬리말·각주·미주: 문단 안 ctrl에 subList로 들어 있다. 본문 흐름에서 빼서 모았다가 wrap에서 앞뒤에 붙인다.
+    """
+    def __init__(self, header=None):
+        self.para, self.numbering, self.bullet = {}, {}, {}
+        self.count = {}                          # numbering id → 수준별 지금 번호
+        self.outline = None                      # 구역의 개요 번호(secPr outlineShapeIDRef)
+        self.note_fmt = {}                       # footNote·endNote → (모양, 앞 글자, 뒤 글자)
+        self.notes = {"footNote": 0, "endNote": 0}
+        self.top, self.bottom, self.foot, self.end = [], [], [], []
+        if header is None:
+            return
+        for el in header.iter():
+            name = _local(el)
+            if name == "paraPr":
+                h = next((x for x in el.iter() if _local(x) == "heading"), None)
+                if h is not None and h.get("type", "NONE") != "NONE":
+                    self.para[el.get("id")] = (h.get("type"), h.get("idRef", "0"), int(h.get("level", 0)))
+            elif name == "numbering":
+                self.numbering[el.get("id")] = {
+                    int(x.get("level", 1)): (int(x.get("start", 1)), x.get("numFormat", "DIGIT"), x.text or "")
+                    for x in el if _local(x) == "paraHead"}
+            elif name == "bullet":
+                self.bullet[el.get("id")] = el.get("char", "")
+
+    def section(self, sec):
+        self.outline = sec.get("outlineShapeIDRef")
+        for el in sec:
+            name = _local(el)
+            if name in ("footNotePr", "endNotePr"):
+                f = next((x for x in el if _local(x) == "autoNumFormat"), None)
+                if f is not None:
+                    self.note_fmt[name[:-2]] = (f.get("type", "DIGIT"), f.get("prefixChar", ""), f.get("suffixChar", ""))
+
+    def prefix(self, p):
+        """문단 앞에 한글이 그리는 번호·글머리표 글. 없으면 빈 글."""
+        head = self.para.get(p.get("paraPrIDRef"))
+        if not head:
+            return ""
+        kind, ref, level = head
+        if kind == "BULLET":
+            char = bullet_char(self.bullet.get(ref, ""))
+            return char + " " if char else ""
+        if kind == "OUTLINE":
+            ref = self.outline
+        levels = self.numbering.get(ref)
+        if not levels or level + 1 not in levels:
+            return ""
+        count = self.count.setdefault(ref, {})
+        n = level + 1
+        count[n] = count[n] + 1 if n in count else levels[n][0]
+        for deeper in [k for k in count if k > n]:
+            del count[deeper]
+        text = levels[n][2]
+        for k in sorted(levels, reverse=True):          # ^10을 ^1보다 먼저
+            if f"^{k}" in text:
+                value = count.get(k, levels[k][0])
+                text = text.replace(f"^{k}", NUM_FORMATS.get(levels[k][1], str)(value))
+        return text + " " if text else ""
+
+    def furniture(self, el, text):
+        """ctrl 안의 머리말·꼬리말·각주·미주를 모은다. 각주·미주는 그 자리에 [^번호]를 남긴다. 다룬 것이 있으면 True."""
+        done = False
+        for x in el:
+            name = _local(x)
+            if name not in ("header", "footer", "footNote", "endNote"):
+                continue
+            done = True
+            saved, self.count = self.count, {}         # 머리말·각주 안 문단은 본문 번호를 세지 않는다
+            body = []
+            for sub in (s for s in x if _local(s) == "subList"):
+                for q in sub.findall(f"{HP}p"):
+                    body += hwpx_para(q, self)
+            self.count = saved
+            words = " ".join(v.strip() if k == "p" else to_text([(k, v)]).strip() for k, v in body
+                             if k != "p" or v.strip())
+            if name in ("header", "footer"):
+                label = ("머리말" if name == "header" else "꼬리말")
+                kind = PAGE_TYPES.get(x.get("applyPageType", "BOTH"))
+                item = (label + (f"({kind})" if kind else ""), words)
+                place = self.top if name == "header" else self.bottom
+                if words and item not in place:
+                    place.append(item)
+            else:
+                self.notes[name] += 1
+                num = x.get("number")
+                n = int(num) if num and num.isdigit() else self.notes[name]
+                key = str(n) if name == "footNote" else f"미주{n}"
+                text.append(f"[^{key}]")
+                (self.foot if name == "footNote" else self.end).append((key, words))
+        return done
+
+    def wrap(self, blocks):
+        return ([("header", h) for h in self.top] + blocks + [("footer", f) for f in self.bottom]
+                + [("note", n) for n in self.foot + self.end])
+
+
+def hwpx_para(p, ctx=None):
+    ctx = ctx if ctx is not None else Heads()
+    text, extra = [ctx.prefix(p)], []
     for run in p.iter(f"{HP}run"):
         if run.getparent() is not p:
             continue
@@ -223,11 +389,17 @@ def hwpx_para(p):
             if el.tag == f"{HP}t":
                 text.append(hwpx_t(el))
             elif el.tag == f"{HP}tbl":
-                extra += hwpx_table(el)
+                extra += hwpx_table(el, ctx)
+            elif el.tag == f"{HP}compose":   # 글자 겹치기(①처럼 보이는 것): 글은 속성에만 있다
+                text.append(el.get("composeText", ""))
+            elif el.tag == f"{HP}secPr":
+                ctx.section(el)
+            elif el.tag == f"{HP}ctrl" and ctx.furniture(el, text):
+                pass
             else:   # 글상자 등: 그 안 문단 글
                 for sub in el.iter(f"{HP}subList"):
                     for q in sub.findall(f"{HP}p"):
-                        extra += [b for b in hwpx_para(q) if b[0] == "p" and b[1].strip()]
+                        extra += [b for b in hwpx_para(q, ctx) if b[0] == "p" and b[1].strip()]
                     break
     return [("p", "".join(text))] + extra
 
@@ -241,7 +413,7 @@ def hwpx_t(t):
     return s
 
 
-def hwpx_table(tbl):
+def hwpx_table(tbl, ctx=None):
     rows, cols = int(tbl.get("rowCnt", 0)), int(tbl.get("colCnt", 0))
     cells = []
     for tc in tbl.iter(f"{HP}tc"):
@@ -255,7 +427,7 @@ def hwpx_table(tbl):
         inner = []
         sub = tc.find(f"{HP}subList")
         for q in (sub.findall(f"{HP}p") if sub is not None else []):
-            inner += hwpx_para(q)
+            inner += hwpx_para(q, ctx)
         cells.append((r, c, rs, cs, inner))
     if len(cells) == 1:                  # 한 칸짜리 겉치레 표(제목 상자·테두리 틀)는 안의 글·표를 그대로 꺼낸다
         table = [b for b in cells[0][4] if b[0] != "p" or b[1].strip()]
@@ -265,7 +437,7 @@ def hwpx_table(tbl):
     if cap is None:
         return table
     sub = cap.find(f"{HP}subList")
-    inner = [b for q in (sub.findall(f"{HP}p") if sub is not None else []) for b in hwpx_para(q)
+    inner = [b for q in (sub.findall(f"{HP}p") if sub is not None else []) for b in hwpx_para(q, ctx)
              if b[0] != "p" or b[1].strip()]
     return table + inner if cap.get("side") == "BOTTOM" else inner + table
 
