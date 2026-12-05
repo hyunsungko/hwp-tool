@@ -659,6 +659,8 @@ def read_any(path, engine="auto"):
             raise RuntimeError("; ".join(errors))
     if not hancom_installed():
         raise RuntimeError("; ".join(errors + ["한컴오피스가 없어 COM으로도 못 읽음"]))
+    import hwp_hidden
+    hwp_hidden.reexec_hidden()
     return read_com(path)
 
 
@@ -755,6 +757,30 @@ def emit(text, out):
         print(f"저장: {out}", file=sys.stderr)
     else:
         sys.stdout.write(text)
+
+
+RUST_READ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "hwp-read.exe" if os.name == "nt" else "hwp-read")
+
+
+def read_rust(a):
+    if a.format not in ("md", "text", "json") or a.engine not in ("auto", "direct") or a.file.startswith("-") \
+            or not os.path.exists(RUST_READ):
+        return False
+    try:
+        with open(a.file, "rb") as f:
+            if f.read(4) != b"\xd0\xcf\x11\xe0":
+                return False
+    except OSError:
+        return False
+    import subprocess
+    p = subprocess.run([RUST_READ, a.file, "--format", a.format] + (["-o", a.output] if a.output else []),
+                       capture_output=True, creationflags=0x00000008 if os.name == "nt" else 0)
+    if p.returncode:
+        return False
+    sys.stdout.buffer.write(p.stdout)
+    sys.stdout.flush()
+    sys.stderr.write(p.stderr.decode("utf-8", "replace"))
+    return True
 
 
 def cmd_read(a):
@@ -1299,6 +1325,8 @@ def may_use_hancom(a):
         return False
     if a.cmd == "render" and a.engine == "kordoc":
         return False
+    if a.cmd == "read":
+        return a.engine == "com"
     if a.cmd == "write":                # 줄 배치 다듬기·검수 쪽 그림은 한컴을 쓴다
         return not (a.no_polish and a.no_check) or a.engine == "com" or \
             not a.file.lower().endswith((".md", ".markdown", ".txt"))
@@ -1371,6 +1399,8 @@ def main():
     p = sub.add_parser("outline"); p.add_argument("file")
     p = sub.add_parser("actions"); p.add_argument("query", nargs="?"); p.add_argument("--items", action="store_true")
     a = ap.parse_args()
+    if a.cmd == "read" and read_rust(a):
+        return
     if may_use_hancom(a):
         import hwp_hidden
         hwp_hidden.reexec_hidden()      # 한컴을 쓰는 명령은 숨긴 데스크톱에서(한글 창이 사람 화면에 뜨지 않게)

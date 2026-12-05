@@ -3,3 +3,4 @@ __pycache__/
 CLAUDE.md
 _out/
 *.tmp.hwpx
+skills/hwp-tool/scripts/bin/
