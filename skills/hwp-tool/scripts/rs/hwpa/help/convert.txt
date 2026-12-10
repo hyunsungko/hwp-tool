@@ -1,0 +1,17 @@
+usage: hwp_tool.py convert [-h] -o OUTPUT [--engine {auto,com,direct}]
+                           [--single-file] [--plus]
+                           file
+
+positional arguments:
+  file
+
+options:
+  -h, --help            show this help message and exit
+  -o, --output OUTPUT
+  --engine {auto,com,direct}
+                        direct = 한컴 없이(HWPX ↔ HWP는 우리 변환기
+                        hwpx2hwp·hwp5_to_hwpx). auto = 한컴이 있으면 한컴
+  --single-file         .html --engine com: 스타일·그림을 HTML 안에 넣어 한 파일로(직접 경로는 늘
+                        한 파일)
+  --plus                .html --engine com: 처음부터 한컴 「HTML+」(쪽·단·머리말을 인쇄본 위치
+                        그대로)

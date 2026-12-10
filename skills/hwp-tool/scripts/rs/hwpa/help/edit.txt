@@ -1,0 +1,22 @@
+usage: hwp_tool.py edit [-h] -o OUTPUT [--ops OPS] [--op OP]
+                        [--engine {auto,com,direct}] [--keep-going]
+                        [--check 폴더] [--no-check]
+                        [--layout {auto,hancom,none}] [--timing]
+                        file
+
+positional arguments:
+  file                  고칠 파일, 새 문서면 new
+
+options:
+  -h, --help            show this help message and exit
+  -o, --output OUTPUT
+  --ops OPS             ops JSON 파일([{...}, ...])
+  --op OP               ops 하나(JSON 글)
+  --engine {auto,com,direct}
+  --keep-going          실패한 명령이 있어도 계속하고 저장
+  --check 폴더            저장 뒤 쪽 그림 비교·다시 열기·HWP↔HWPX 왕복 결과를 이 폴더에
+  --no-check            저장 뒤 검수(빈 쪽·남은 기호·넘친 글 등)를 건너뛴다
+  --layout {auto,hancom,none}
+                        직접 경로 결과의 줄 배치: auto=한컴이 있으면 한컴으로 다시 짜서 써 둠, none=줄 배치
+                        없이 둠
+  --timing              단계마다 걸린 초를 찍는다

@@ -1,0 +1,10 @@
+usage: hwp_tool.py compare [-h] -o OUTPUT [--dpi DPI] file other
+
+positional arguments:
+  file
+  other
+
+options:
+  -h, --help           show this help message and exit
+  -o, --output OUTPUT
+  --dpi DPI

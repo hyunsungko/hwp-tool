@@ -1,4 +1,4 @@
-# hwp-tool
+# HwpA (hwp-tool)
 
 한글 문서(HWP·HWPX)를 읽고, 고치고, 새로 쓰는 도구입니다. Claude Code 스킬로 쓰거나 명령줄에서 바로 씁니다.
 

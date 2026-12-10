@@ -1,0 +1,8 @@
+usage: hwp_tool.py check [-h] [--roundtrip 폴더] file
+
+positional arguments:
+  file
+
+options:
+  -h, --help      show this help message and exit
+  --roundtrip 폴더

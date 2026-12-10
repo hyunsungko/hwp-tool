@@ -51,10 +51,9 @@ pub enum Item {
     Body(Block),
 }
 
-pub struct Info {
-    pub version: [u8; 4],
-    pub compressed: bool,
-    pub sections: usize,
+pub enum Info {
+    Hwp5 { version: [u8; 4], compressed: bool, sections: usize },
+    Hwpx { sections: usize },
 }
 
 pub struct Rd<'a> {

@@ -1,0 +1,7 @@
+usage: hwp_tool.py fields [-h] file
+
+positional arguments:
+  file
+
+options:
+  -h, --help  show this help message and exit

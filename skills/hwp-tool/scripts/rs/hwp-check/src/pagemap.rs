@@ -107,9 +107,28 @@ struct Walk<'b, 'a> {
     last: f64,
     started: bool,
     geo: Geo,
-    cols: usize,
+    xs: Vec<f64>,
     gap: f64,
     col: usize,
+    top: f64,
+    bot: f64,
+}
+
+fn col_xs(cp: N, text_w: f64) -> (Vec<f64>, f64) {
+    let n = ai(&cp, "colCount", 1).max(1) as usize;
+    let gap = ai(&cp, "sameGap", 0) as f64 / 100.0;
+    let sizes: Vec<(f64, f64)> = kids(cp, "colSz").map(|c| (ai(&c, "width", 0) as f64 / 100.0, ai(&c, "gap", 0) as f64 / 100.0)).collect();
+    if cp.attribute("sameSz") == Some("0") && sizes.len() == n {
+        let mut x = 0.0;
+        let xs = sizes.iter().map(|(w, g)| {
+            let a = x;
+            x += w + g;
+            a
+        });
+        return (xs.collect(), sizes.iter().map(|s| s.1).fold(0.0, f64::max));
+    }
+    let cw = (text_w - gap * (n as f64 - 1.0)) / n as f64;
+    ((0..n).map(|k| k as f64 * (cw + gap)).collect(), gap)
 }
 
 impl<'b, 'a> Walk<'b, 'a> {
@@ -118,6 +137,13 @@ impl<'b, 'a> Walk<'b, 'a> {
             self.pages.push(PageMap::default());
         }
         &mut self.pages[i]
+    }
+
+    fn new_page(&mut self) {
+        self.page += 1;
+        self.col = 0;
+        self.top = 0.0;
+        self.bot = 0.0;
     }
 
     fn lines_of(&mut self, p: N, page: usize, x0: f64, y0: f64) {
@@ -134,30 +160,37 @@ impl<'b, 'a> Walk<'b, 'a> {
 
     fn body_para(&mut self, p: N<'b, 'a>) {
         let ss = segs(p);
+        let mut fresh = false;
         if let Some(cp) = kids(p, "run").flat_map(|r| kids(r, "ctrl")).find_map(|c| kid(c, "colPr")) {
-            self.cols = ai(&cp, "colCount", 1).max(1) as usize;
-            self.gap = ai(&cp, "sameGap", 0) as f64 / 100.0;
+            let (xs, gap) = col_xs(cp, self.geo.text_w);
+            if self.started && p.attribute("pageBreak") != Some("1") {
+                self.top += self.bot + gap.max(self.gap) / 2.0;
+                self.bot = 0.0;
+                fresh = true;
+            }
+            self.xs = xs;
+            self.gap = gap;
             self.col = 0;
         }
         let mut at = Vec::new();
         let mut xo = Vec::new();
+        let mut tops = Vec::new();
         for (i, s) in ss.iter().enumerate() {
             if self.started && i == 0 && p.attribute("pageBreak") == Some("1") {
-                self.page += 1;
-                self.col = 0;
-            } else if self.started && (s.vertpos < self.last + 0.01 || (i == 0 && p.attribute("columnBreak") == Some("1"))) {
-                if self.col + 1 < self.cols {
+                self.new_page();
+            } else if self.started && !(fresh && i == 0) && (s.vertpos < self.last + 0.01 || (i == 0 && p.attribute("columnBreak") == Some("1"))) {
+                if self.col + 1 < self.xs.len() {
                     self.col += 1;
                 } else {
-                    self.page += 1;
-                    self.col = 0;
+                    self.new_page();
                 }
             }
             self.started = true;
             self.last = s.vertpos;
+            self.bot = self.bot.max(s.vertpos + s.vertsize);
             at.push(self.page);
-            let cw = (self.geo.text_w - self.gap * (self.cols as f64 - 1.0)) / self.cols as f64;
-            xo.push(self.col as f64 * (cw + self.gap));
+            tops.push(self.top);
+            xo.push(self.xs[self.col]);
         }
         let first_page = at.first().copied().unwrap_or(self.page);
         let pg = self.page;
@@ -170,7 +203,7 @@ impl<'b, 'a> Walk<'b, 'a> {
             let end = ss.get(i + 1).map(|n| n.textpos).unwrap_or(u.len()).min(u.len());
             let text: Vec<char> = if s.textpos < end { u[s.textpos..end].to_vec() } else { vec![] };
             let size = s.textheight;
-            let top = ink_top(bt + s.vertpos + s.baseline, size);
+            let top = ink_top(bt + tops[i] + s.vertpos + s.baseline, size);
             self.at(pg).lines.push(Line { text, x: left + s.horzpos, w: s.horzsize, top, size });
         }
         for f in p.descendants().filter(|e| is(e, "footNote")) {
@@ -180,6 +213,7 @@ impl<'b, 'a> Walk<'b, 'a> {
         }
         let Some(s0) = ss.first().copied() else { return };
         let left = left0 + xo[0];
+        let rt = tops[0];
         for run in kids(p, "run") {
             for obj in run.children().filter(|c| c.is_element()) {
                 let name = obj.tag_name().name();
@@ -192,13 +226,15 @@ impl<'b, 'a> Walk<'b, 'a> {
                 let oml = om.map(|m| ai(&m, "left", 0) as f64 / 100.0).unwrap_or(0.0);
                 let horz = pos.map(|q| ai(&q, "horzOffset", 0) as f64 / 100.0).unwrap_or(0.0);
                 let vert = pos.map(|q| ai(&q, "vertOffset", 0) as f64 / 100.0).unwrap_or(0.0);
-                let (y_rel, x) = if tac { (s0.vertpos + omt, left + s0.horzpos + oml) } else { (s0.vertpos + vert + omt, left + horz + oml) };
+                let (y_rel, x) = if tac { (rt + s0.vertpos + omt, left + s0.horzpos + oml) } else { (rt + s0.vertpos + vert + omt, left + horz + oml) };
                 match name {
                     "tbl" => {
                         let endpg = self.table(obj, first_page, x, y_rel);
                         if endpg.0 > pg {
+                            self.new_page();
                             self.page = endpg.0;
                             self.last = endpg.1;
+                            self.bot = endpg.1;
                         }
                     }
                     "pic" | "rect" | "ellipse" | "polygon" | "container" | "ole" | "equation" => {
@@ -340,7 +376,7 @@ pub fn build(d: &Doc) -> Option<Vec<PageMap>> {
     let geo = Geo { left: g("left") + g("gutter"), text_w: w - g("left") - g("right") - g("gutter"), body_top: g("top") + g("header"), body_h: h - g("top") - g("header") - g("bottom") - g("footer") };
     let between = pp.parent().and_then(|sp| kid(sp, "footNotePr")).and_then(|f| kid(f, "noteSpacing")).map(|n| ai(&n, "betweenNotes", 0) as f64 / 100.0).unwrap_or(0.0);
     let bottom = geo.body_top + geo.body_h;
-    let mut wk = Walk { notes: vec![], pages: vec![], page: 0, last: 0.0, started: false, geo, cols: 1, gap: 0.0, col: 0 };
+    let mut wk = Walk { notes: vec![], pages: vec![], page: 0, last: 0.0, started: false, geo, xs: vec![0.0], gap: 0.0, col: 0, top: 0.0, bot: 0.0 };
     for p in x.body() {
         wk.body_para(p);
     }

@@ -64,7 +64,7 @@ fn attr_text(units: &[u16]) -> String {
     out
 }
 
-fn cell_text(blocks: &[Block]) -> String {
+pub(crate) fn cell_text(blocks: &[Block]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for b in blocks {
         match b {
@@ -84,7 +84,7 @@ fn cell_text(blocks: &[Block]) -> String {
     parts.join("\n")
 }
 
-fn make_grid(cells: &[Cell], rows: usize, cols: usize) -> Vec<Vec<String>> {
+pub(crate) fn make_grid(cells: &[Cell], rows: usize, cols: usize) -> Vec<Vec<String>> {
     let (mut rows, mut cols) = (rows as u64, cols as u64);
     if !(rows != 0 && cols != 0) && !cells.is_empty() {
         rows = rows.max(cells.iter().map(|c| c.row as u64 + 1).max().unwrap_or(0));
@@ -103,7 +103,7 @@ fn make_grid(cells: &[Cell], rows: usize, cols: usize) -> Vec<Vec<String>> {
     g
 }
 
-fn words(body: &[Block]) -> String {
+pub(crate) fn words(body: &[Block]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for b in body {
         match b {

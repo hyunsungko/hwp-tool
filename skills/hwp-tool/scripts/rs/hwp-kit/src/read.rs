@@ -423,51 +423,16 @@ pub fn read_hwpx(path: &std::path::Path) -> Result<Vec<Unit>, String> {
 }
 
 pub fn read_hwp5(path: &std::path::Path) -> Result<Vec<Unit>, String> {
-    let exe = crate::doc::exe_dir().join(if cfg!(windows) { "hwp-read.exe" } else { "hwp-read" });
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg(path).arg("--format").arg("json");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let o = cmd.output().map_err(|_| "미지원: hwp 읽기".to_string())?;
-    if !o.status.success() {
-        return Err("미지원: hwp 읽기".into());
-    }
-    let v: serde_json::Value = serde_json::from_slice(&o.stdout).map_err(|_| "미지원: hwp 읽기 결과".to_string())?;
-    let bad = || "미지원: hwp 읽기 결과".to_string();
-    let mut out = vec![];
-    for b in v.get("블록").and_then(|x| x.as_array()).ok_or_else(bad)? {
-        let kind = b.get("종류").and_then(|x| x.as_str()).ok_or_else(bad)?;
-        let val = b.get("값").ok_or_else(bad)?;
-        let pair = || -> Result<(String, String), String> {
-            let a = val.as_array().ok_or_else(bad)?;
-            Ok((a.first().and_then(|x| x.as_str()).ok_or_else(bad)?.to_string(), a.get(1).and_then(|x| x.as_str()).ok_or_else(bad)?.to_string()))
-        };
-        out.push(match kind {
-            "p" => Unit::Body(Block::P(val.as_str().ok_or_else(bad)?.to_string())),
-            "table" => {
-                let mut g = vec![];
-                for r in val.as_array().ok_or_else(bad)? {
-                    g.push(r.as_array().ok_or_else(bad)?.iter().map(|c| c.as_str().map(String::from).ok_or_else(bad)).collect::<Result<Vec<_>, _>>()?);
-                }
-                Unit::Body(Block::Table(g))
-            }
-            "header" => {
-                let (a, b) = pair()?;
-                Unit::Header(a, b)
-            }
-            "footer" => {
-                let (a, b) = pair()?;
-                Unit::Footer(a, b)
-            }
-            "note" => {
-                let (a, b) = pair()?;
-                Unit::Note(a, b)
-            }
-            _ => return Err(bad()),
-        });
-    }
-    Ok(out)
+    use hwp_read::model::{Block as B, Item};
+    let (items, _) = hwp_read::items(&path.to_string_lossy()).map_err(|_| "미지원: hwp 읽기".to_string())?;
+    Ok(items
+        .into_iter()
+        .map(|it| match it {
+            Item::Body(B::P(v)) => Unit::Body(Block::P(v)),
+            Item::Body(B::Table(t)) => Unit::Body(Block::Table(t.grid)),
+            Item::Header(a, b) => Unit::Header(a, b),
+            Item::Footer(a, b) => Unit::Footer(a, b),
+            Item::Note(a, b) => Unit::Note(a, b),
+        })
+        .collect())
 }

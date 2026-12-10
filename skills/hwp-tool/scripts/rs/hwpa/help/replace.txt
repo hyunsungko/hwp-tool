@@ -1,0 +1,10 @@
+usage: hwp_tool.py replace [-h] --find FIND --to TO -o OUTPUT file
+
+positional arguments:
+  file
+
+options:
+  -h, --help           show this help message and exit
+  --find FIND
+  --to TO
+  -o, --output OUTPUT

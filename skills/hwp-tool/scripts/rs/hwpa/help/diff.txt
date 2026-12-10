@@ -1,0 +1,10 @@
+usage: hwp_tool.py diff [-h] [--json] [-o OUTPUT] file other
+
+positional arguments:
+  file
+  other
+
+options:
+  -h, --help           show this help message and exit
+  --json
+  -o, --output OUTPUT

@@ -142,7 +142,28 @@ def _multicol(hwpx):
     import re
     import zipfile
     with zipfile.ZipFile(hwpx) as z:
-        return any(re.search(rb'colCount="([2-9]|\d\d)"', z.read(f)) for f in z.namelist() if f.startswith("Contents/section"))
+        for f in z.namelist():
+            if not f.startswith("Contents/section"):
+                continue
+            s = z.read(f).decode("utf-8", "replace")
+            if not re.search(r'colCount="([2-9]|\d\d)"', s):
+                continue
+            a = lambda t, k: int((re.search(k + r'="(\d+)"', t) or re.search("(0)", "0")).group(1))
+            pp = re.search(r"<hp:pagePr [^>]*>", s).group(0)
+            mg = re.search(r"<hp:margin [^>]*>", s).group(0)
+            w = a(pp, "height") if 'landscape="NARROWLY"' in pp else a(pp, "width")
+            text_w = w - a(mg, "left") - a(mg, "right") - a(mg, "gutter")
+            parts = re.split(r"(<hp:colPr [^>]*>)", s)
+            col_w = text_w
+            for part in parts:
+                if part.startswith("<hp:colPr "):
+                    n, g = max(a(part, "colCount"), 1), a(part, "sameGap")
+                    col_w = (text_w - g * (n - 1)) / n
+                    continue
+                for tag, w in re.findall(r'(<hp:(?:tbl|pic|rect|container|ole|equation)\b[^>]*>)\s*<hp:sz width="(\d+)"', part):
+                    if col_w < text_w and int(w) > col_w + 100 and not re.search(r'rowCnt="1"', tag):
+                        return True
+    return False
 
 
 def _laid(path):

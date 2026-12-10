@@ -1,0 +1,13 @@
+usage: hwp_tool.py read [-h] [--format {md,text,json,chunks}]
+                        [--engine {auto,direct,kordoc,com}] [-o OUTPUT]
+                        file
+
+positional arguments:
+  file
+
+options:
+  -h, --help            show this help message and exit
+  --format {md,text,json,chunks}
+                        chunks = RAG용 구조 청크 JSON(kordoc)
+  --engine {auto,direct,kordoc,com}
+  -o, --output OUTPUT

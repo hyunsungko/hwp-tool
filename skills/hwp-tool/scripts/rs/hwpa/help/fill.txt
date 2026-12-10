@@ -1,0 +1,9 @@
+usage: hwp_tool.py fill [-h] --field FIELD -o OUTPUT file
+
+positional arguments:
+  file
+
+options:
+  -h, --help           show this help message and exit
+  --field FIELD
+  -o, --output OUTPUT

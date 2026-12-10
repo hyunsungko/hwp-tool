@@ -37,6 +37,7 @@ pub struct Theme {
     pub panel: String,
     pub divider: String,
     pub figure: String,
+    pub chart: Vec<String>,
 }
 
 fn rgb(c: &str) -> [f64; 3] {
@@ -79,6 +80,7 @@ fn derive_theme(main: &str) -> Theme {
         panel: mix(&main, "#FFFFFF", 0.95),
         divider: mix(&main, "#FFFFFF", 0.76),
         figure: main.clone(),
+        chart: vec![main.clone(), mix(&main, "#FFFFFF", 0.5), "#8C96A8".into(), mix(&main, "#000000", 0.4), "#B8860B".into(), "#6B6B6B".into()],
         main,
     }
 }
@@ -92,6 +94,7 @@ fn navy() -> Theme {
         panel: "#F3F6FB".into(),
         divider: "#C9D3E3".into(),
         figure: "#C55A11".into(),
+        chart: ["#2F4C8F", "#C55A11", "#6B8E23", "#8C96A8", "#B8860B", "#4F81BD"].map(String::from).to_vec(),
     }
 }
 
@@ -614,6 +617,17 @@ impl Ops {
         self.add(json!({"op": "image", "at": "end", "path": p, "width_mm": if self.w < 150.0 { self.w } else { 150.0 }}));
         Ok(())
     }
+
+    fn chart(&mut self, spec: &str, keep_next: bool) -> Result<(), String> {
+        let c = crate::chart::render_block(spec, &self.t.chart)?;
+        let width = if self.w <= c.width_mm { self.w } else { c.width_mm };
+        self.fig += 1;
+        self.add(op(vec![("op", json!("p")), ("runs", json!([{"text": format!("[그림 {}] {}", self.fig, c.caption)}]))], &style("caption"),
+                    vec![("keep_with_next", json!(true))]));
+        self.add(json!({"op": "p", "text": "", "align": "center", "size": 4, "keep_lines": true, "keep_with_next": keep_next}));
+        self.add(json!({"op": "image", "at": "end", "path": c.path.to_string_lossy(), "width_mm": width}));
+        Ok(())
+    }
 }
 
 fn is_note(b: &Block) -> bool {
@@ -641,11 +655,26 @@ pub fn body_ops(o: &mut Ops, bs: &[Block]) -> Result<(), String> {
             }
         }
     }
-    if !o.skip_chart && bs.iter().any(|b| b.kind() == Kind::Chart) {
-        return Err("미지원: chart".into());
+    let mut dup = HashSet::new();
+    for (k, b) in bs.iter().enumerate() {
+        if let (Block::Chart(spec), Some(Block::Table(rows))) = (b, bs.get(k + 1)) {
+            let vals = spec.lines().find_map(|l| {
+                let r = l.strip_prefix('값')?.trim_start();
+                let r = r.strip_prefix(':').or_else(|| r.strip_prefix('：'))?.trim_start();
+                (!r.is_empty()).then(|| r.split(',').map(|x| pystrip(x).to_string()).collect::<Vec<_>>())
+            });
+            if let Some(vals) = vals {
+                if rows[0].len() == 2 && rows[1..].iter().map(|r| pystrip(&plain(&r[1])).to_string()).collect::<Vec<_>>() == vals {
+                    dup.insert(k + 1);
+                }
+            }
+        }
     }
     for (k, b) in bs.iter().enumerate() {
-        let nxt = bs.get(k + 1);
+        if dup.contains(&k) {
+            continue;
+        }
+        let nxt = bs.get(if dup.contains(&(k + 1)) { k + 2 } else { k + 1 });
         let nk = nxt.map_or(Kind::None, |b| b.kind());
         let before_obj = matches!(nk, Kind::Table | Kind::Image | Kind::Chart) || lead.contains(&k);
         let next_note = nxt.map_or(false, is_note);
@@ -699,7 +728,11 @@ pub fn body_ops(o: &mut Ops, bs: &[Block]) -> Result<(), String> {
                 o.data_table(rows, (nk == Kind::P && next_note) || matches!(nk, Kind::Image | Kind::Chart));
             }
             Block::Image(cap, path) => o.image(cap, path, nk == Kind::Table || next_note)?,
-            Block::Chart(_) => {}
+            Block::Chart(spec) => {
+                if !o.skip_chart {
+                    o.chart(spec, nk == Kind::Table || next_note)?;
+                }
+            }
             Block::Kpi(rows) => o.kpi(rows)?,
             Block::PageBreak => {}
         }

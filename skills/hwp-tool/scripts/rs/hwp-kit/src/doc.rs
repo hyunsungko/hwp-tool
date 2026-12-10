@@ -38,25 +38,12 @@ impl Drop for Tmp {
     }
 }
 
-pub fn exe_dir() -> PathBuf {
-    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default()
-}
-
 pub fn hwp_to_hwpx(src: &Path) -> Result<(PathBuf, Tmp), String> {
     let dir = std::env::temp_dir().join(format!("hwp-kit-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
     std::fs::create_dir_all(&dir).map_err(|e| format!("임시 폴더: {e}"))?;
     let tmp = Tmp(dir.clone());
     let dst = dir.join("doc.hwpx");
-    let exe = exe_dir().join(if cfg!(windows) { "hwp2hwpx.exe" } else { "hwp2hwpx" });
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg(src).arg(&dst).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
-    if !ok || !dst.exists() {
+    if hwp2hwpx::convert(&src.to_string_lossy(), &dst.to_string_lossy()).is_err() || !dst.exists() {
         return Err("미지원: hwp 변환".into());
     }
     Ok((dst, tmp))

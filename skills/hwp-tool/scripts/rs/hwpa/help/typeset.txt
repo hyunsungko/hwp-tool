@@ -1,0 +1,32 @@
+usage: hwp_tool.py typeset [-h] -o OUTPUT [--columns COLUMNS]
+                           [--gap-mm GAP_MM] [--line] [--section SECTION]
+                           [--balance] [--fix-words]
+                           [--max-squeeze MAX_SQUEEZE]
+                           [--max-stretch MAX_STRETCH] [--keep-headings]
+                           [--no-orphans] [--fit-pages FIT_PAGES]
+                           [--break-before BREAK_BEFORE] [--all]
+                           file
+
+positional arguments:
+  file
+
+options:
+  -h, --help            show this help message and exit
+  -o, --output OUTPUT
+  --columns COLUMNS     본문을 N단으로
+  --gap-mm GAP_MM
+  --line                단 사이에 선
+  --section SECTION     이 구역만(1부터)
+  --balance             여러 단 구역의 마지막 쪽 단 높이를 고르게
+  --fix-words           줄 끝에서 잘린 낱말을 자간으로 맞춤
+  --max-squeeze MAX_SQUEEZE
+                        자간 줄이기 한도(%)
+  --max-stretch MAX_STRETCH
+                        자간 늘리기 한도(%)
+  --keep-headings       제목이 쪽·단 끝에 홀로 남지 않게
+  --no-orphans          문단 첫 줄·끝 줄이 홀로 쪽에 남지 않게
+  --fit-pages FIT_PAGES
+                        N쪽에 들어가게(문단 간격 → 줄 간격 → 자간 → 본문 글자 크기 순, 한도 안에서)
+  --break-before BREAK_BEFORE
+                        이 글(정규식)과 맞는 문단 앞에서 쪽을 나눔
+  --all                 --keep-headings --no-orphans --fix-words --balance

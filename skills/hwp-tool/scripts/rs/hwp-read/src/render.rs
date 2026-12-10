@@ -293,10 +293,12 @@ pub fn to_json(items: &[Item], info: &Info) -> String {
     let mut out = String::with_capacity(4096);
     out.push_str("{\n \"정보\": {\n  \"형식\": ");
     json_str(&info.format(), &mut out);
-    out.push_str(&format!(
-        ",\n  \"압축\": {},\n  \"암호\": false,\n  \"배포용\": false,\n  \"구역\": {}\n }},\n \"블록\": [",
-        info.compressed, info.sections
-    ));
+    match info {
+        Info::Hwp5 { compressed, sections, .. } => out.push_str(&format!(
+            ",\n  \"압축\": {compressed},\n  \"암호\": false,\n  \"배포용\": false,\n  \"구역\": {sections}\n }},\n \"블록\": ["
+        )),
+        Info::Hwpx { sections } => out.push_str(&format!(",\n  \"구역\": {sections}\n }},\n \"블록\": [")),
+    }
     if items.is_empty() {
         out.push_str("]\n}");
         return out;
@@ -391,7 +393,9 @@ fn json_rows(grid: &[Vec<String>], out: &mut String) {
 
 impl Info {
     pub fn format(&self) -> String {
-        let v = self.version;
-        format!("HWP {}.{}.{}.{}", v[0], v[1], v[2], v[3])
+        match self {
+            Info::Hwp5 { version: v, .. } => format!("HWP {}.{}.{}.{}", v[0], v[1], v[2], v[3]),
+            Info::Hwpx { .. } => "HWPX".into(),
+        }
     }
 }

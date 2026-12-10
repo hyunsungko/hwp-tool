@@ -149,6 +149,20 @@ pub fn unstyled(d: &Doc, o: &Opts) -> Vec<Finding> {
             .flat_map(|r| kids(*r, "tc"))
             .filter(|tc| kid(*tc, "cellAddr").map(|a| a.attribute("colAddr") == Some("0")).unwrap_or(false))
             .collect();
+        let head_texts: Vec<String> = first_row.iter().map(|tc| cell_text(*tc).trim().to_string()).collect();
+        let header_like = head_texts.len() >= 3
+            && head_texts.iter().all(|t| {
+                let n = t.chars().count();
+                n > 0 && n <= 30 && t.chars().any(|c| c.is_alphanumeric())
+            });
+        if !header_like {
+            continue;
+        }
+        let all_cells: Vec<String> = rows.iter().flat_map(|r| kids(*r, "tc")).map(|tc| cell_text(tc).trim().to_string()).collect();
+        let filled = all_cells.iter().filter(|t| !t.is_empty()).count();
+        if filled * 2 < all_cells.len() {
+            continue;
+        }
         if !styled(&first_row) && !styled(&first_col) {
             out.push(fnd("서식 없는 표", lv(o), format!("표 {}({}줄): 머리줄·첫 열 모두 음영·굵게가 없음", i + 1, rows.len())));
         }

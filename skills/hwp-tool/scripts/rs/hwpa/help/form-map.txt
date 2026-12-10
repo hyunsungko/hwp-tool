@@ -1,0 +1,9 @@
+usage: hwp_tool.py form-map [-h] [-o OUTPUT] [--engine {direct,auto}] file
+
+positional arguments:
+  file
+
+options:
+  -h, --help            show this help message and exit
+  -o, --output OUTPUT
+  --engine {direct,auto}

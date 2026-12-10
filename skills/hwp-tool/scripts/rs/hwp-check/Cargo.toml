@@ -1,18 +1,12 @@
-﻿[package]
+[package]
 name = "hwp-check"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+hwpa-out = { path = "../hwpa-out" }
 roxmltree = "0.21"
 zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 regex = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 flate2 = "1"
-
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-
-

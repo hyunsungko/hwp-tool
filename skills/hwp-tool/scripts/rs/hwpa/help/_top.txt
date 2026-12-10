@@ -1,0 +1,21 @@
+usage: hwp_tool.py [-h]
+                   {read,info,replace,fields,fill,form-map,form-fill,export-json,import-json,write,convert,edit,render,diff,lint,redact,kordoc,compare,check,outline,actions,typeset} ...
+
+HWP·HWPX 읽기·쓰기·고치기·변환
+
+positional arguments:
+  {read,info,replace,fields,fill,form-map,form-fill,export-json,import-json,write,convert,edit,render,diff,lint,redact,kordoc,compare,check,outline,actions,typeset}
+    form-map            받은 양식의 채울 자리(라벨 셀·반복 줄 표·합계 줄·{{자리표시}}·누름틀)를 JSON으로
+    form-fill           라벨·머리 이름으로 양식 채우기(form-map의 뼈대 JSON을 채워 --data로)
+    edit                ops(JSON) 차례로 적용:
+                        글자·문단·스타일·표·그림·머리말·쪽·누름틀·각주·목록·바꾸기·합치기
+    diff                두 문서 글 비교(문단·표 칸 단위, 빈칸 뺀 글자로 맞대 띄어쓰기만 다른 곳은 따로 셈,
+                        HWP↔HWPX 섞어도 됨). kordoc 것은 `kordoc compare`
+    lint                공문서 표기법·공공언어 검수 — kordoc lint 인자 그대로
+    redact              개인정보 서식 보존 마스킹(사람이 꼭 다시 확인) — kordoc redact 인자 그대로
+    kordoc              그 밖의 kordoc 명령 그대로(generate·patch·seal·tables·crop·pro
+                        file·levels·validate …)
+    typeset             문서 마무리 조판(아무 문서나): 단·단 균형·낱말 끊김·제목 붙이기·외톨이 줄·쪽 맞춤·쪽 나눔
+
+options:
+  -h, --help            show this help message and exit

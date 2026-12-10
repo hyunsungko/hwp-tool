@@ -1,0 +1,27 @@
+usage: hwp_tool.py write [-h] -o OUTPUT [--engine {auto,com,direct}]
+                         [--style {report,paper}] [--header HEADER]
+                         [--theme THEME] [--cover] [--toc [{0,1,2}]]
+                         [--polish] [--no-polish] [--no-check] [--check 폴더]
+                         [--timing]
+                         file
+
+positional arguments:
+  file
+
+options:
+  -h, --help            show this help message and exit
+  -o, --output OUTPUT
+  --engine {auto,com,direct}
+                        direct = 한컴 없이(Markdown만)
+  --style {report,paper}
+                        report=보고서 · paper=2단 논문(요약·3선 표·각주·참고문헌)
+  --header HEADER       머리말 글(기본: 첫 제목)
+  --theme THEME         보고서 색: navy(기본)·green·teal·burgundy·gray·orange 또는
+                        #RRGGBB
+  --cover               보고서 첫 쪽에 표지를 넣는다
+  --toc [{0,1,2}]       표지 다음에 차례 쪽(2면 ### 소제목까지, 0이면 끔)
+  --polish              (기본으로 켜짐 — 옛 인자) 한컴이 있으면 줄 배치를 짜고 낱말 잘림을 다듬는다
+  --no-polish           한컴 줄 배치·다듬기를 하지 않는다
+  --no-check            저장 뒤 검수(쪽 그림·남은 기호·빈 쪽·쪽 끝 제목 등)를 건너뛴다
+  --check 폴더            검수 쪽 그림을 이 폴더에(기본: 임시 폴더)
+  --timing              단계마다 걸린 초를 찍는다

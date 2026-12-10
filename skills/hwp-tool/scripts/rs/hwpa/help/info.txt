@@ -1,0 +1,8 @@
+usage: hwp_tool.py info [-h] [--pages] file
+
+positional arguments:
+  file
+
+options:
+  -h, --help  show this help message and exit
+  --pages     한컴으로 쪽수도

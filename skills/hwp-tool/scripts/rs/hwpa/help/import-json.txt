@@ -1,0 +1,8 @@
+usage: hwp_tool.py import-json [-h] -o OUTPUT file
+
+positional arguments:
+  file
+
+options:
+  -h, --help           show this help message and exit
+  -o, --output OUTPUT

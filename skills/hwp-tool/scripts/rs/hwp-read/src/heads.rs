@@ -84,7 +84,7 @@ fn cycle_from(base: u32, len: i64, n: i64) -> String {
     char::from_u32(base + ((n - 1) % len) as u32).unwrap().to_string()
 }
 
-fn number_text(format: u8, n: i64) -> String {
+pub(crate) fn number_text(format: u8, n: i64) -> String {
     match format {
         1 => match n {
             1..=20 => char::from_u32(0x2460 + (n - 1) as u32).unwrap().to_string(),
@@ -109,7 +109,7 @@ fn number_text(format: u8, n: i64) -> String {
     }
 }
 
-fn bullet_char(s: &str) -> String {
+pub(crate) fn bullet_char(s: &str) -> String {
     s.chars()
         .map(|x| {
             let o = x as u32;

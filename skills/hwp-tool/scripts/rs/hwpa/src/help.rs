@@ -1,0 +1,25 @@
+pub fn text(cmd: Option<&str>) -> Option<&'static [u8]> {
+    Some(match cmd {
+        None => include_bytes!("../help/_top.txt"),
+        Some("read") => include_bytes!("../help/read.txt"),
+        Some("info") => include_bytes!("../help/info.txt"),
+        Some("replace") => include_bytes!("../help/replace.txt"),
+        Some("fields") => include_bytes!("../help/fields.txt"),
+        Some("fill") => include_bytes!("../help/fill.txt"),
+        Some("export-json") => include_bytes!("../help/export-json.txt"),
+        Some("import-json") => include_bytes!("../help/import-json.txt"),
+        Some("write") => include_bytes!("../help/write.txt"),
+        Some("convert") => include_bytes!("../help/convert.txt"),
+        Some("edit") => include_bytes!("../help/edit.txt"),
+        Some("render") => include_bytes!("../help/render.txt"),
+        Some("compare") => include_bytes!("../help/compare.txt"),
+        Some("check") => include_bytes!("../help/check.txt"),
+        Some("outline") => include_bytes!("../help/outline.txt"),
+        Some("actions") => include_bytes!("../help/actions.txt"),
+        Some("diff") => include_bytes!("../help/diff.txt"),
+        Some("form-map") => include_bytes!("../help/form-map.txt"),
+        Some("form-fill") => include_bytes!("../help/form-fill.txt"),
+        Some("typeset") => include_bytes!("../help/typeset.txt"),
+        _ => return None,
+    })
+}

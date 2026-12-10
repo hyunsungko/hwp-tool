@@ -4,3 +4,4 @@ CLAUDE.md
 _out/
 *.tmp.hwpx
 skills/hwp-tool/scripts/rs/*/target/
+skills/hwp-tool/scripts/rs/target/

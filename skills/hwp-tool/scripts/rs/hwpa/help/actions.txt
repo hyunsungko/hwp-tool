@@ -1,0 +1,8 @@
+usage: hwp_tool.py actions [-h] [--items] [query]
+
+positional arguments:
+  query
+
+options:
+  -h, --help  show this help message and exit
+  --items

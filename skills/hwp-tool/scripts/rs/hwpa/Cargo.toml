@@ -1,0 +1,16 @@
+[package]
+name = "hwpa"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hwpa-out = { path = "../hwpa-out" }
+hwp-read = { path = "../hwp-read" }
+hwp2hwpx = { path = "../hwp2hwpx" }
+hwpx2hwp = { path = "../hwpx2hwp" }
+hwpx-ops = { path = "../hwpx-ops" }
+hwp-check = { path = "../hwp-check" }
+md2ops = { path = "../md2ops" }
+hwp-kit = { path = "../hwp-kit" }
+serde_json = { version = "1", features = ["preserve_order"] }
+hwpa-hancom = { path = "../hwpa-hancom" }

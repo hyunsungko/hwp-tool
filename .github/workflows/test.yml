@@ -29,10 +29,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p skills/hwp-tool/scripts/bin
-          for c in skills/hwp-tool/scripts/rs/*/; do
-            n=$(basename "$c")
-            (cd "$c" && cargo build --release -q)
-            cp "$c/target/release/$n" skills/hwp-tool/scripts/bin/
+          cd skills/hwp-tool/scripts/rs
+          cargo build --release -q
+          for n in hwp-read hwp2hwpx hwpx2hwp hwpx-ops hwp-check md2ops hwp-kit hwpa; do
+            cp "target/release/$n" ../bin/
           done
       - name: tests
         run: python -m unittest discover -s tests -v

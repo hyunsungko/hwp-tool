@@ -1,0 +1,19 @@
+usage: hwp_tool.py form-fill [-h] --data DATA -o OUTPUT
+                             [--engine {auto,com,direct}] [--dry-run]
+                             [--keep-going] [--check 폴더] [--no-check]
+                             [--layout {auto,hancom,none}]
+                             file
+
+positional arguments:
+  file
+
+options:
+  -h, --help            show this help message and exit
+  --data DATA           JSON 파일 경로 또는 JSON 글
+  -o, --output OUTPUT
+  --engine {auto,com,direct}
+  --dry-run             ops만 보이고 저장하지 않음
+  --keep-going
+  --check 폴더
+  --no-check
+  --layout {auto,hancom,none}

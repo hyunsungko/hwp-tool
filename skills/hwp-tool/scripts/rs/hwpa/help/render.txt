@@ -1,0 +1,14 @@
+usage: hwp_tool.py render [-h] -o OUTPUT [--dpi DPI] [--pages PAGES]
+                          [--engine {auto,hancom,kordoc}]
+                          file
+
+positional arguments:
+  file
+
+options:
+  -h, --help            show this help message and exit
+  -o, --output OUTPUT
+  --dpi DPI
+  --pages PAGES         예: 1-3
+  --engine {auto,hancom,kordoc}
+                        auto = 한컴이 있으면 한컴, 없으면 kordoc 조판
