@@ -1,15 +1,9 @@
-"""캡션 달린 표 회귀 시험(2026-10-20 실태조사 보고서 HWP read가 메모리 49GB를 잡은 사고).
-python test_caption_table.py           시험: data/caption_table.hwp를 메모리 1GB·60초 상한 안에서 read → 캡션·표 확인
-python test_caption_table.py --make    시험 문서를 다시 만든다(한컴 없이: data/blank.hwpx → 표 3개 → hwpx2hwp)
-
-시험 문서: 위 캡션 표, 아래 캡션 표, 캡션 없는 표. 캡션 속성(caption_attr)의 위쪽 비트는 한컴이 실제로 채우는 알 수 없는 값을
-사고 문서에서 그대로 옮겼다(0x3351C738 — 옛 해석이 이 바이트를 칸 주소 51002×13137로 읽었다)."""
 import os, re, struct, subprocess, sys, time, zipfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 DOC = os.path.join(HERE, "data", "caption_table.hwp")
-HIGH = 0x3351C738          # 사고 문서 캡션 속성의 위쪽 비트(아래 3비트 = 방향·크기는 0)
+HIGH = 0x3351C738
 CAPS = {"TOP": "[ 그림 1 ] 위 캡션 시험 글", "BOTTOM": "[ 표 2 ] 아래 캡션 시험 글"}
 LIMIT_MB, LIMIT_S = 1024, 60
 
@@ -58,7 +52,7 @@ def make():
                 data = s.encode("utf-8")
             o.writestr(info, data)
 
-    class Conv(hwpx2hwp.Conv):        # 캡션 속성 위쪽 비트를 사고 문서 값으로
+    class Conv(hwpx2hwp.Conv):
         def caption(self, e, lv):
             recs = super().caption(e, lv)
             if recs:
@@ -74,7 +68,6 @@ def make():
 
 
 def records_check():
-    """시험 문서가 사고 모양을 담고 있는지: 표 제어 바로 뒤 LIST_HEADER(캡션)의 8바이트째를 옛 해석처럼 읽으면 거대 주소."""
     import olefile
     from hwp_tool import hwp5_records, CTRL_HEADER, LIST_HEADER, MAX_CELLS
     ole = olefile.OleFileIO(DOC)
@@ -87,7 +80,6 @@ def records_check():
 
 
 def run_capped():
-    """자식 프로세스로 read, 윈도 Job Object로 메모리 상한. (종료 코드, 출력, 최대 MB, 초)"""
     import ctypes
     from ctypes import wintypes as w
     k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -106,12 +98,12 @@ def run_capped():
     k.OpenProcess.restype = w.HANDLE
     job = k.CreateJobObjectW(None, None)
     info = EXT()
-    info.Basic.LimitFlags = 0x200 | 0x2000          # JOB_MEMORY_LIMIT | KILL_ON_JOB_CLOSE
+    info.Basic.LimitFlags = 0x200 | 0x2000
     info.JobMemoryLimit = LIMIT_MB * 2**20
     assert k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
     t = time.time()
     p = subprocess.Popen([sys.executable, os.path.join(HERE, "hwp_tool.py"), "read", "--engine", "direct", DOC],
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=0x4 | 0x08000000)  # 멈춘 채·창 없이
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=0x4 | 0x08000000)
     h = k.OpenProcess(0x1F0FFF, False, p.pid)
     assert k.AssignProcessToJobObject(job, h)
     ctypes.WinDLL("ntdll").NtResumeProcess(w.HANDLE(h))

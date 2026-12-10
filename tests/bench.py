@@ -1,7 +1,3 @@
-"""Speed on whatever machine runs it (used on CI runners): build, edit, read and convert, no Hancom.
-
-    python tests/bench.py
-"""
 import os
 import sys
 import tempfile
@@ -11,9 +7,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, os.pardir, "skills", "hwp-tool", "scripts")
 sys.path.insert(0, SCRIPTS)
 
-import hwp5_to_hwpx  # noqa: E402
-import hwpx_direct as X  # noqa: E402
-import md_write  # noqa: E402
+import hwp5_to_hwpx
+import hwpx_direct as X
+import md_write
 
 
 def timed(label, fn):

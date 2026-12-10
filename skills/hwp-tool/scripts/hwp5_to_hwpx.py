@@ -1,9 +1,3 @@
-"""HWP 5 → HWPX 변환(한글 프로그램 없이, 우리가 새로 짠 것 — 2026-10-16 5단계).
-hwp5_records 코덱으로 레코드를 풀어 OWPML(HWPX) XML로 쓴다. 값 표는 hwpx2hwp의 표를 거꾸로 쓴다(정답지·probe로 맞춘 것).
-- 길이 값: HWP에 담긴 값(HWPX hp:default 쪽 값)을 default에, 그 절반을 HwpUnitChar case에 쓴다(한컴 HWPX와 같은 모양).
-- 줄 배치(PARA_LINE_SEG)는 linesegarray로 그대로 옮긴다.
-- 아직 옮기지 못하는 레코드는 conv.warnings에 남긴다(조용히 버리지 않음).
-사용: python hwp5_to_hwpx.py 입력.hwp 출력.hwpx (vendor/hwp2hwpx와 다른 우리 것)"""
 import datetime
 import os
 import re
@@ -15,9 +9,9 @@ from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hwp5_records as R  # noqa: E402
-import hwpx2hwp as X  # noqa: E402
-from hwp5_direct import Hwp5, read_records  # noqa: E402
+import hwp5_records as R
+import hwpx2hwp as X
+from hwp5_direct import Hwp5, read_records
 
 NSDECL = ('xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" '
           'xmlns:hp10="http://www.hancom.co.kr/hwpml/2016/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" '
@@ -36,13 +30,10 @@ _XML_BAD = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 
 def fix_surrogates(s):
-    """HWP 글은 UTF-16을 반쪽 글자까지 그대로 풀어 둔다(레코드 왕복용). XML로 쓸 때는 짝은 한 글자로 합치고,
-    짝 없는 반쪽과 XML이 받지 않는 글자(깨진 스타일 이름 등, 한컴은 그냥 연다)는 U+FFFD로 바꾼다."""
     return _XML_BAD.sub("\ufffd", s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace"))
 
 
 def inv(d, prefer=None):
-    """값 → 이름(같은 값이 여럿이면 표에서 먼저 나온 이름, prefer가 있으면 그것)."""
     out = {}
     for k, v in d.items():
         out.setdefault(v, k)
@@ -81,7 +72,6 @@ LANGS, LANG_ATTR = X.LANGS, X.LANG_ATTR
 
 
 def q(v):
-    """속성 값 이스케이프."""
     return escape(str(v), {'"': "&quot;"})
 
 
@@ -127,17 +117,15 @@ class Conv:
         self.counts = self.by[17][0]["counts"]
         self.bins = self.by.get(18, [])
         self.bin_name = {}
-        # 그림이 가리키는 번호 = BIN_DATA 레코드 순서(1부터). 레코드 안 bin_id는 스트림 이름(BIN%04X) — 둘이 다를 수 있다
         for i, b in enumerate(self.bins, 1):
             self.bin_name[i] = f"image{i}"
         self.memos = []
-        self.masters = []                         # (이름, XML) — 바탕쪽 파일
+        self.masters = []
 
     def warn(self, msg):
         if msg not in self.warnings:
             self.warnings.append(msg)
 
-    # ───────── header.xml ─────────
     def header(self):
         dp = self.by[16][0]
         o = [XMLHEAD, f'<hh:head {NSDECL} version="1.5" secCnt="{dp["sections"]}">',
@@ -237,7 +225,7 @@ class Conv:
             s += "<hh:bold/>"
         ut, us = a >> 2 & 3, a >> 4 & 15
         strike = a >> 18 & 7
-        if strike and ut == 2:                    # 가운데 밑줄 = 취소선 표현(hwpx2hwp 참고)
+        if strike and ut == 2:
             ut = 0
         s += f'<hh:underline{attrs(type=UNDERLINE.get(ut, "NONE"), shape=SHAPE.get(us, "SOLID") if ut else "SOLID", color=color(c["underline_color"]))}/>'
         s += f'<hh:strikeout{attrs(shape=SHAPE.get(a >> 26 & 15, "SOLID") if strike else "NONE", color=color(c.get("strike_color", 0)))}/>'
@@ -287,7 +275,7 @@ class Conv:
         s = (f'<hh:paraPr{attrs(id=k, tabPrIDRef=p["tab_def_id"], condense=a1 >> 9 & 0x7F, fontLineHeight=a1 >> 22 & 1, snapToGrid=a1 >> 8 & 1, suppressLineNumbers=0, checked=0, textDir=TEXT_DIR.get(a2 >> 2 & 3, "LTR"))}>'
              f'<hh:align{attrs(horizontal=ALIGN_H.get(a1 >> 2 & 7, "JUSTIFY"), vertical=ALIGN_V.get(a1 >> 20 & 3, "BASELINE"))}/>')
         heading = f'<hh:heading{attrs(type=head_type, idRef=p["numbering_id"], level=level)}/>'
-        if level > 6:                             # 수준 7~10은 2016 확장(case), 옛 판에는 없음(default)
+        if level > 6:
             s += CASE_PARA + heading + '</hp:case><hp:default><hh:heading type="NONE" idRef="0" level="0"/></hp:default></hp:switch>'
         else:
             s += heading
@@ -297,7 +285,6 @@ class Conv:
         ls = p.get("line_spacing", p["line_spacing_old"])
 
         def margin(div):
-            # HWP 여백 값 = 2×값(+1이면 글자 단위 CHAR) — 맨 아래 비트가 단위(예: -519 → 글자 단위 -260)
             def one(v):
                 if div == 1:
                     return attrs(value=v, unit="HWPUNIT")
@@ -324,10 +311,8 @@ class Conv:
         ps = struct.unpack_from("<I", rest, 6)[0] if typ == "ParaShape" and len(rest) >= 10 else None
         return f'<hh:trackChange{attrs(type=typ, date=utc.strftime("%Y-%m-%dT%H:%M:%SZ"), authorID=author, hide=hide, id=k, parashapeID=ps)}/>'
 
-    # ───────── 본문 ─────────
     @staticmethod
     def tree(recs):
-        """레코드 → 나무(수준으로 부모·자식). node = {tag, lv, x(풀린 값), raw, kids}"""
         root = {"lv": -1, "kids": []}
         stack = [root]
         for t, lv, data, ctx in recs:
@@ -340,7 +325,6 @@ class Conv:
 
     def section(self, recs):
         nodes = self.tree(R.walk(recs))
-        # 구역 끝 메모 내용: MEMO_LIST(93) 뒤 LIST_HEADER·문단(마지막 문단의 자식으로 붙어 있다 — hwpx2hwp와 같은 자리)
         self.memo_lists = {}
         if nodes:
             kids = nodes[-1]["kids"]
@@ -348,7 +332,6 @@ class Conv:
                 if k["tag"] == 93 and i + 1 < len(kids) and kids[i + 1]["tag"] == 72:
                     lh, paras = self.list_paras(kids, i + 1)
                     self.memo_lists[k["x"]["memo_id"]] = (lh, paras)
-        # 바탕쪽이 구역 정의 아래가 아니라 구역 마지막 문단 아래(메모 자리)에 놓인 문서도 있다 — 메모(93 뒤)와 구분
         self.para_masters = []
         if nodes:
             kids = nodes[-1]["kids"]
@@ -364,7 +347,6 @@ class Conv:
 
     @staticmethod
     def list_paras(kids, start):
-        """kids[start]가 LIST_HEADER → (그 헤더, 뒤따르는 문단 노드 para_count개)."""
         lh = kids[start]
         n = lh["x"]["para_count"]
         return lh, [k for k in kids[start + 1:start + 1 + n] if k["tag"] == 66]
@@ -386,7 +368,7 @@ class Conv:
         ctrls = [k for k in kids if k["tag"] == 71]
         w = list(struct.unpack(f"<{len(text) // 2}H", text))
         s = [f'<hp:p{attrs(id=h["instance_id"], paraPrIDRef=h["para_shape_id"], styleIDRef=h["style_id"], pageBreak=h["break_type"] >> 2 & 1, columnBreak=h["break_type"] >> 3 & 1, merged=h.get("track_merge", 0))}>']
-        marks = {}                                # 위치 → 범위 태그 표시(형광펜·변경 추적)
+        marks = {}
         for st, en, tag in tags:
             kind, val = tag >> 24, tag & 0xFFFFFF
             if kind == 2:
@@ -400,7 +382,6 @@ class Conv:
         st_ = {"ci": 0, "ri": 0, "t": False, "last": None, "split": False}
         cur = [f'<hp:run charPrIDRef="{runs[0][1]}">']
         buf = []
-        # 컨트롤 문자 자리에서 시작하는 형광펜·변경 추적 표시는 다음 글자 자리로 옮긴다(한컴 HWPX와 같게)
         j = 0
         while j < len(w):
             step = 8 if w[j] < 32 and w[j] not in (0, 10, 13, 24, 25, 26, 27, 28, 29, 30, 31) else 1
@@ -448,7 +429,7 @@ class Conv:
                 st_["after_split"] = st_["split"]
                 st_["split"] = False
                 continue
-            if st_["split"] and not (w[i] == 2):    # 구역·단 정의 다음 내용은 새 run(한컴 HWPX와 같게)
+            if st_["split"] and not (w[i] == 2):
                 new_run(runs[st_["ri"]][1])
                 st_["split"] = False
             if i in marks:
@@ -489,7 +470,7 @@ class Conv:
             if c in (5, 6, 7, 19, 20):
                 self.warn(f"인라인 컨트롤 {c}는 아직 옮기지 않음")
                 continue
-            if st_["ci"] >= len(ctrls):            # 확장 컨트롤: 다음 CTRL_HEADER와 짝
+            if st_["ci"] >= len(ctrls):
                 self.warn("컨트롤 문자보다 CTRL_HEADER가 적음")
                 continue
             node = ctrls[st_["ci"]]
@@ -499,18 +480,18 @@ class Conv:
             st_["last"] = "ctrl"
             if node["x"]["ctrl_id"] in ("secd", "cold"):
                 st_["split"] = True
-        for pos in sorted(marks):                  # 문단 끝(마지막 글자 뒤)에 닫히는 표시
+        for pos in sorted(marks):
             for m in marks[pos]:
                 in_t(m)
         flush_text()
-        if st_["split"]:                           # 구역·단 정의뿐인 문단: 빈 글 run을 하나 더
+        if st_["split"]:
             new_run(runs[st_["ri"]][1])
             cur.append("<hp:t/>")
-        elif st_["last"] == "ctrl":                # 컨트롤로 끝나는 문단: 끝에 빈 hp:t
+        elif st_["last"] == "ctrl":
             close_t()
             cur.append("<hp:t/>")
         elif st_["last"] is None and (st_.get("after_split") or len(s) > 1 and st_.get("prev_last") == "ctrl"):
-            cur.append("<hp:t/>")                  # 컨트롤 뒤에 나뉜 빈 마지막 run(한컴 HWPX와 같게)
+            cur.append("<hp:t/>")
         close_t()
         cur.append("</hp:run>")
         s.append("".join(cur))
@@ -618,11 +599,11 @@ class Conv:
         pd = next((k["x"] for k in kids if k["tag"] == 73), None)
         notes = [k["x"] for k in kids if k["tag"] == 74]
         borders = [k["x"] for k in kids if k["tag"] == 75]
-        masters = []                              # 바탕쪽: LIST_HEADER + 문단 → masterpageN.xml
+        masters = []
         found = [self.list_paras(kids, j) for j, k in enumerate(kids) if k["tag"] == 72] + self.para_masters
         self.para_masters = []
         for lh, paras in found:
-            if lh["x"]["kind"] != "header":        # 문단 아래 놓인 것은 'plain'으로 풀려 있다 → 폭·높이를 다시 읽는다
+            if lh["x"]["kind"] != "header":
                 lh = dict(lh, x=R.decode(72, lh["raw"], {"parent": 71, "ctrl": "secd"}))
             name = f"masterpage{len(self.masters)}"
             self.masters.append((name, XMLHEAD + f'<masterPage {NSDECL} id="{name}" type="BOTH" pageNumber="0" '
@@ -777,7 +758,7 @@ class Conv:
             self.warn("그리기 개체에 SHAPE_COMPONENT가 없음")
             return ""
         kind = sc["x"].get("shadow_type", 0)
-        if kind in X.SHADOW_SIDES:                # 한컴은 평행 그림자 쪽 여백에서 600 + 그림자 거리를 빼서 HWPX에 쓴다
+        if kind in X.SHADOW_SIDES:
             x = dict(x, margins=X.shadow_margin(list(x["margins"]), kind, sc["x"].get("shadow_x", 0), sc["x"].get("shadow_y", 0), -1))
         elif kind:
             self.warn("기울어진 그림자 개체의 바깥 여백 규칙은 아직 모름 — 값 그대로")
@@ -875,7 +856,6 @@ class Conv:
         return ""
 
     def print_info(self):
-        """문서 임의의 데이터(셋 540 > 519) → settings.xml PrintInfo(hwpx2hwp.print_info의 거꾸로)."""
         for dd in self.by.get(27, []):
             st = dd.get("set")
             if not st or st["id"] != 540 or not st["items"] or st["items"][0]["type"] != 0x8000:
@@ -891,14 +871,12 @@ class Conv:
             return '<config:config-item-set name="PrintInfo">' + "".join(out) + "</config:config-item-set>"
         return ""
 
-    # ───────── 꾸러미 ─────────
     def sections_xml(self):
-        """구역마다 section XML 글. hwp_tool read도 이것으로 HWP를 읽는다(HWPX 읽기와 한 길)."""
         self.open_fields = []
         for k in sorted(self.d.sections, key=lambda n: int(n[16:] or 0)):
             view = "ViewText/" + k.split("/")[1]
             recs = self.d.sections[k]
-            if view in self.d.streams:            # 변경 추적 문서: 한컴 HWPX는 표시와 줄 배치가 든 ViewText로 만든다
+            if view in self.d.streams:
                 raw = self.d.streams[view]
                 try:
                     recs = read_records(zlib.decompress(raw, -15) if self.d.compressed else raw)
@@ -979,7 +957,6 @@ def param_xml(kind, name, val):
 
 
 def field_params(typ, cmd, prop, memo):
-    """필드 명령 문자열 → HWPX 파라미터(한컴 HWPX에서 본 모양: 하이퍼링크·계산식·누름틀·메모)."""
     out = [("integerParam", "Prop", prop)]
     if typ == "BOOKMARK":
         return out
@@ -1000,7 +977,7 @@ def field_params(typ, cmd, prop, memo):
         out += [("stringParam", "Formula", formula), ("stringParam", "ResultFormat", fmt), ("stringParam", "LastResult", last)]
     elif typ == "CLICK_HERE":
         body = cmd.split(":", 3)[3] if cmd.count(":") >= 3 else ""
-        while body:                                # 이름:형식:글자수:값 …
+        while body:
             parts = body.split(":", 3)
             if len(parts) < 4 or not parts[2].isdigit():
                 break
@@ -1015,7 +992,7 @@ def field_params(typ, cmd, prop, memo):
             try:
                 ft = int(f[4]) << 32 | int(f[3])
                 utc = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(microseconds=ft // 10)
-                created = utc.astimezone().strftime("%Y-%m-%dT%H:%M:%SZ")   # 한컴은 컴퓨터 지역 시각에 Z를 붙여 쓴다
+                created = utc.astimezone().strftime("%Y-%m-%dT%H:%M:%SZ")
             except (ValueError, OverflowError):
                 created = ""
             out += [("stringParam", "ID", f"memo{memo}"), ("integerParam", "Number", memo), ("stringParam", "Author", f[5]),
@@ -1023,8 +1000,6 @@ def field_params(typ, cmd, prop, memo):
     return out
 
 
-
-# 양식 개체: HWP 종류 ID ↔ HWPX 요소(체크 상자·입력 상자는 문서로 확인, 나머지는 추정)
 FORM_TAG = {"+cbt": "checkBtn", "+edt": "edit", "+rbt": "radioBtn", "+pbt": "btn", "+cmb": "comboBox", "+lbx": "listBox",
             "+sbr": "scrollBar"}
 FORM_COMMON = [("Name", "wstring", "name"), ("GroupName", "wstring", "groupName"), ("TabStop", "bool", "tabStop"),

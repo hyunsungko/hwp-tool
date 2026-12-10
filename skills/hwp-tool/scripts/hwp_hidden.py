@@ -1,13 +1,3 @@
-"""한글 창을 띄우지 않고 한컴을 쓴다: 한컴 COM을 부르는 파이썬을 숨긴 데스크톱에서 돌린다.
-
-COM은 서버(Hwp.exe)를 부른 쪽 프로세스의 데스크톱에 띄운다. 그래서 부르는 파이썬을 숨긴 데스크톱(CreateDesktop)에서
-실행하면 한글 창·입력기 아이콘(HimTrayIcon)이 모두 그 데스크톱에 생겨 사람 화면에는 아무것도 뜨지 않는다.
-확인한 것: 문서 열기·저장·쪽 그림 동안 기본 데스크톱의 보이는 한컴 창 0, 전경 창 바뀜 0, 끝난 뒤 남은 한글 0.
-쓰지 않는 방법: Hwp.exe를 숨긴 데스크톱에 미리 띄우고 붙기 — COM이 무시하고 새 한글을 기본 데스크톱에 띄웠다.
-
-사용: 스크립트를 숨긴 데스크톱에서 돌리기  python hwp_hidden.py 스크립트.py [인자…]
-      hwp_tool.py는 한컴이 필요한 명령이면 저절로 옮겨 간다.
-"""
 import ctypes
 import ctypes.wintypes as W
 import msvcrt
@@ -28,7 +18,7 @@ user32.GetThreadDesktop.restype = W.HANDLE
 user32.GetUserObjectInformationW.argtypes = [W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD, ctypes.POINTER(W.DWORD)]
 user32.CloseDesktop.argtypes = [W.HANDLE]
 HANCOM = ("hwp.exe", "himtrayicon.exe", "hwpapi.exe", "hncupdate.exe", "hwpviewer.exe")
-OURS = HANCOM + ("python.exe", "pythonw.exe", "py.exe", "conhost.exe")     # 한컴·이 도구가 띄울 수 있는 프로세스
+OURS = HANCOM + ("python.exe", "pythonw.exe", "py.exe", "conhost.exe")
 
 
 class STARTUPINFO(ctypes.Structure):
@@ -47,7 +37,7 @@ def current_desktop():
     h = user32.GetThreadDesktop(kernel32.GetCurrentThreadId())
     buf = ctypes.create_unicode_buffer(256)
     n = W.DWORD()
-    if not user32.GetUserObjectInformationW(h, 2, buf, ctypes.sizeof(buf), ctypes.byref(n)):   # UOI_NAME
+    if not user32.GetUserObjectInformationW(h, 2, buf, ctypes.sizeof(buf), ctypes.byref(n)):
         return ""
     return buf.value
 
@@ -57,8 +47,7 @@ def on_hidden():
 
 
 def run_hidden(argv, timeout=3600):
-    """argv(첫 칸은 실행 파일)를 숨긴 데스크톱에서 콘솔 창 없이 돌리고, 출력을 이 프로세스의 stdout·stderr로 옮긴다. → 종료 코드"""
-    hdesk = user32.CreateDesktopW(DESK, None, None, 0, 0x10000000, None)        # 있으면 연다. GENERIC_ALL
+    hdesk = user32.CreateDesktopW(DESK, None, None, 0, 0x10000000, None)
     if not hdesk:
         raise OSError(ctypes.get_last_error(), "숨긴 데스크톱을 만들지 못했습니다")
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
@@ -71,8 +60,8 @@ def run_hidden(argv, timeout=3600):
     si = STARTUPINFO()
     si.cb = ctypes.sizeof(si)
     si.lpDesktop = DESK
-    si.dwFlags = 0x1 | 0x100          # STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES
-    si.wShowWindow = 0                # SW_HIDE
+    si.dwFlags = 0x1 | 0x100
+    si.wShowWindow = 0
     si.hStdOutput, si.hStdError = handles
     pi = PROCESS_INFORMATION()
     cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
@@ -105,13 +94,11 @@ def run_hidden(argv, timeout=3600):
 
 
 def reexec_hidden(timeout=3600):
-    """지금 스크립트를 같은 인자로 숨긴 데스크톱에서 다시 돌리고 그 종료 코드로 끝낸다(이미 숨긴 데스크톱이면 그냥 돌아온다)."""
     if on_hidden():
         return
     sys.exit(run_hidden([sys.executable, os.path.abspath(sys.argv[0])] + sys.argv[1:], timeout))
 
 
-# ---------- 창 감시(회귀 시험용) ----------
 def _proc_name(pid):
     h = kernel32.OpenProcess(0x1000, False, pid)
     if not h:
@@ -142,8 +129,6 @@ def keyboard_focus():
 
 
 def visible_hancom_windows(visible_only=True, skip_pids=()):
-    """이 프로세스의 데스크톱(사람 화면)에 있는 한컴 프로세스의 최상위 창 수. visible_only=False면 숨은 창(트레이 아이콘 창·대화상자 포함)도 센다.
-    skip_pids: 셈에서 뺄 프로세스(사람이 미리 열어 둔 한글)."""
     out = {}
 
     def cb(hwnd, lp):
@@ -158,14 +143,13 @@ def visible_hancom_windows(visible_only=True, skip_pids=()):
 
 
 class WindowWatch:
-    """with WindowWatch() as w: … → w.result(): 사람 화면(이 프로세스의 데스크톱)에 보인 한컴 창 최대 수와 전경 창 바뀜."""
 
     def __init__(self, interval=0.02):
         self.interval = interval
 
     def __enter__(self):
         self.t0 = time.time()
-        self.pre = set()                    # 시작 때 이미 있던 한컴 프로세스(사람이 연 한글) — 셈에서 뺀다
+        self.pre = set()
 
         def cb(hwnd, lp):
             pid = _win_pid(hwnd)
@@ -202,7 +186,6 @@ class WindowWatch:
             time.sleep(self.interval)
 
     def _who(self, hwnd):
-        """바뀐 창이 한컴·이 도구 것이면 프로세스 이름, 아니면 '그 밖'(사람이 쓰는 프로그램·미리 열어 둔 한글 이름은 남기지 않는다)."""
         pid = _win_pid(hwnd) if hwnd else 0
         n = _proc_name(pid) if hwnd else ""
         return n if n in OURS and pid not in self.pre else "그 밖"

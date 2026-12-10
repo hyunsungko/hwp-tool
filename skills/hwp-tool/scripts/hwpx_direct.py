@@ -1,10 +1,3 @@
-"""HWPX 직접 경로 — 한컴 없이 XML을 고친다. 명령(ops)은 한컴 경로(hwp_com.py)와 같은 이름·인자.
-
-근거: 같은 기본 문서에 한컴으로 기능 하나씩 적용해 저장한 HWPX들의 XML 차이. 한컴이 쓰는 모양을 그대로 따른다.
-- 문단은 '글자·표시·개체' 목록으로 펼쳐 고친 뒤 같은 글자 모양끼리 run으로 다시 묶는다.
-- 고친 문단의 배치 정보(linesegarray)는 지운다 → 한컴이 열 때 다시 짠다.
-- 용지 방향: OWPML은 세로가 WIDELY, 가로가 NARROWLY(폭·높이 값은 세로 기준 그대로).
-"""
 import copy
 import datetime
 import hashlib
@@ -30,7 +23,7 @@ HWPUNIT_PER_MM = 7200 / 25.4
 LANGS = ("hangul", "latin", "hanja", "japanese", "other", "symbol", "user")
 FONT_LANGS = ("HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER")
 MARKS = {"tab": "\t", "lineBreak": "\n", "nbSpace": " ", "fwSpace": "　", "hyphen": "-"}
-OBJ = "￼"     # 찾기 글에서 개체(표·그림·컨트롤) 자리
+OBJ = "￼"
 
 
 def mm(v):
@@ -59,7 +52,7 @@ def addr(a):
     col = 0
     for ch in m.group(1).upper():
         col = col * 26 + ord(ch) - 64
-    return col - 1, int(m.group(2)) - 1      # (열, 행) 0부터
+    return col - 1, int(m.group(2)) - 1
 
 
 def cell_name(c, r):
@@ -70,13 +63,11 @@ def cell_name(c, r):
     return f"{s}{r + 1}"
 
 
-# ───────────────────────── 문단 펼치기·묶기 ─────────────────────────
 class Item:
-    """문단 한 칸: kind = ch(글자) | mark(탭 등 hp:t 안 표시) | obj(개체·컨트롤) | empty(빈 hp:t)."""
     __slots__ = ("kind", "val", "run")
 
     def __init__(self, kind, val, run):
-        self.kind, self.val, self.run = kind, val, run   # run = run 속성 dict(charPrIDRef 등)
+        self.kind, self.val, self.run = kind, val, run
 
     @property
     def text(self):
@@ -110,7 +101,6 @@ def explode(p):
 
 
 def implode(p, items):
-    """items로 p의 run들을 다시 만든다(같은 run 속성끼리 묶음). linesegarray는 지운다."""
     for run in p.findall(HP + "run"):
         p.remove(run)
     for ls in p.findall(HP + "linesegarray"):
@@ -151,7 +141,6 @@ def para_text(p):
     return "".join(i.text for i in explode(p))
 
 
-# ───────────────────────── 문서 ─────────────────────────
 class Hwpx:
     def __init__(self, path=None):
         src = path or BLANK
@@ -170,15 +159,13 @@ class Hwpx:
         self.relayout_all = False
         self._cache = {}
 
-    # ---- 저장 ----
     def save(self, out):
-        if self.relayout_all:                    # True = 모두, "page" = 쪽 너비를 따르는 문단만
+        if self.relayout_all:
             for sec in self.sections:
                 for ls in list(sec.iter(HP + "linesegarray")):
                     if self.relayout_all == "page" and fixed_width(ls.getparent()):
                         continue
                     ls.getparent().remove(ls)
-        # 표에 rowCnt·colCnt가 없으면 한컴이 파일을 열지 못한다→ 채워 둔다
         for sec in self.sections:
             for t in sec.iter(HP + "tbl"):
                 trs = t.findall(HP + "tr")
@@ -222,7 +209,6 @@ class Hwpx:
                 out.append(para_text(p).replace(OBJ, ""))
         return "\r\n".join(out)
 
-    # ---- 찾아다니기 ----
     def body(self):
         return [p for sec in self.sections for p in sec.findall(HP + "p")]
 
@@ -239,21 +225,18 @@ class Hwpx:
         return Table(self, tb[int(n) - 1])
 
     def owner_para(self, el):
-        """el을 품은 가장 가까운 문단."""
         a = el.getparent()
         while a is not None and a.tag != HP + "p":
             a = a.getparent()
         return a
 
     def touch(self, p):
-        """고친 문단과 그 문단을 품은 문단들의 배치 정보를 지운다."""
         while p is not None:
             for ls in p.findall(HP + "linesegarray"):
                 p.remove(ls)
             p = self.owner_para(p)
 
     def matches(self, text, regex=False, paras=None):
-        """(문단, 시작, 끝) 목록. 개체 자리를 넘는 찾기는 안 된다."""
         rx = re.compile(text if regex else re.escape(text))
         out = []
         for p in (paras if paras is not None else self.all_paras()):
@@ -263,7 +246,6 @@ class Hwpx:
                     out.append((p, m.start(), m.end()))
         return out
 
-    # ---- 머리(header.xml) ----
     def reflist(self, name):
         rl = self.header.find(HH + "refList")
         el = rl.find(HH + name)
@@ -316,7 +298,6 @@ class Hwpx:
         return nid
 
     def charpr(self, base_id, o):
-        """base_id 글자 모양에 o(font·size·color·bold…)를 적용한 글자 모양 id."""
         key = ("cp", str(base_id), tuple(sorted((k, str(v)) for k, v in o.items())))
         if key in self._cache:
             return self._cache[key]
@@ -337,7 +318,7 @@ class Hwpx:
                     c = el.find(HH + child)
                     for lang in LANGS:
                         c.set(lang, str(int(o[k])))
-            if "spacing_add" in o:          # 자간을 지금 값에서 더하고 뺀다(%, 한컴 범위 -50~50)
+            if "spacing_add" in o:
                 c = el.find(HH + "spacing")
                 for lang in LANGS:
                     c.set(lang, str(max(-50, min(50, int(c.get(lang, "0")) + int(round(float(o["spacing_add"])))))))
@@ -390,7 +371,6 @@ class Hwpx:
             for k, tag in (("before_pt", "prev"), ("after_pt", "next")):
                 if k in o:
                     vals[tag] = int(round(float(o[k]) * 100))
-            # 한컴은 같은 값을 두 번 쓴다: <hp:switch><hp:case HwpUnitChar> HWPUNIT, <hp:default> 그 2배
             for m in el.iter(HH + "margin"):
                 factor = 2 if m.getparent().tag == HP + "default" else 1
                 for tag, v in vals.items():
@@ -407,7 +387,6 @@ class Hwpx:
                 if k in o and bs is not None:
                     bs.set(att, "1" if o[k] else "0")
             if "word_wrap" in o and bs is not None:
-                # 한컴 이름이 거꾸로다(실측 2026-10-16): BREAK_WORD = 어절 단위, KEEP_WORD = 글자 단위
                 bs.set("breakNonLatinWord", "BREAK_WORD" if o["word_wrap"] == "word" else "KEEP_WORD")
             if "heading" in o:
                 h = el.find(HH + "heading")
@@ -421,7 +400,6 @@ class Hwpx:
     LINE = {"solid": "SOLID", "dash": "DASH", "dot": "DOT", "double": "DOUBLE_SLIM", "none": "NONE"}
 
     def borderfill(self, base_id, fill=Ellipsis, edges=None):
-        """fill: None=배경 없앰, '#RRGGBB'=단색. edges: {left|right|top|bottom: (type, width, color)}."""
         def change(el):
             if fill is not Ellipsis:
                 fb = el.find(HC + "fillBrush")
@@ -447,12 +425,9 @@ class Hwpx:
         return None
 
     def base_style(self):
-        """0번 스타일(바탕글). 각주·머리말 같은 스타일이 문서에 없으면 한컴은 이 스타일의 문단·글자 모양을 쓴다
-        0번 문단·글자 모양은 쓰지 않는다."""
         return next((s for s in self.reflist("styles") if s.get("id") == "0"), None)
 
     def solid_borderfill(self):
-        """네 변 실선 0.12mm, 배경 없는 테두리 id(없으면 만든다)."""
         for b in self.reflist("borderFills"):
             sides = [b.find(HH + s + "Border") for s in ("left", "right", "top", "bottom")]
             if all(x is not None and x.get("type") == "SOLID" for x in sides) and b.find(HC + "fillBrush") is None:
@@ -462,7 +437,6 @@ class Hwpx:
                                edges={"left": e, "right": e, "top": e, "bottom": e})
 
     def ensure_list(self, kind):
-        """글머리표(bullet)·번호(number) 정의 id. 한컴 기본값(시료 list_bullet·list_number)을 그대로 쓴다."""
         if kind == "bullet":
             lst = self.reflist("bullets")
             for b in lst:
@@ -493,18 +467,14 @@ class Hwpx:
         lst.set("itemCnt", str(len(lst)))
         return nid
 
-    # ---- 구역 머리(secPr) ----
     def secprs(self):
         return [sec.find(f"{HP}p/{HP}run/{HP}secPr") for sec in self.sections]
 
     def put_head_ctrl(self, sec, ctrl):
-        """구역 첫 문단에 머리말·꼬리말·쪽 번호 컨트롤을 넣는다. 한컴처럼 글 run 안, 글(hp:t) 바로 앞에 둔다.
-        글 run이 따로 없으면(hwp2hwpx는 secPr·단·글을 run 하나에 씀) 그 run의 첫 hp:t 앞에 넣는다.
-        컨트롤만 든 run을 새로 만들면 한컴 2024가 파일을 열지 못한다(2026-10-16 실측)."""
         p = sec.find(HP + "p")
         runs = p.findall(HP + "run")
         run = next((r for r in runs if r.find(HP + "secPr") is None), None)
-        if run is None and runs:                  # 자식 없는 요소는 거짓이라 `or`로 잇지 않는다
+        if run is None and runs:
             run = runs[0]
         if run is None:
             run = etree.SubElement(p, HP + "run", {"charPrIDRef": "0"})
@@ -526,7 +496,6 @@ class Hwpx:
         return w - int(m.get("left")) - int(m.get("right")) - int(m.get("gutter", 0))
 
 
-# ───────────────────────── 표 ─────────────────────────
 class Table:
     def __init__(self, doc, el):
         self.doc, self.el = doc, el
@@ -575,7 +544,6 @@ class Table:
         return 282
 
     def write_back(self):
-        """self.cells(주소·합침·크기)로 tr/tc를 다시 배열한다."""
         for tr in self.el.findall(HP + "tr"):
             self.el.remove(tr)
         rows = [[] for _ in range(self.rows)]
@@ -619,7 +587,6 @@ class Table:
         return {"tc": tc, "c": c, "r": r, "cs": 1, "rs": 1, "w": w, "h": h}
 
     def match_edge(self, cell, like, src, sides):
-        """cell의 sides 변을 like의 src 변과 같게(줄·칸 넣기에서 한컴이 맞닿은 변을 맞추는 방식)."""
         bf = next((b for b in self.doc.reflist("borderFills") if b.get("id") == like["tc"].get("borderFillIDRef")), None)
         e = bf.find(HH + src + "Border") if bf is not None else None
         if e is None:
@@ -643,7 +610,6 @@ class Table:
                     span["rs"] += 1
                     c += span["cs"]
                     continue
-                # 한컴: 기준 칸(아래에 넣으면 위 칸, 위에 넣으면 아래 칸)을 복사하고, 새 칸의 위·아래 변 = 기준 칸의 맞닿은 변
                 above = [y for y in self.cells if y["c"] <= c < y["c"] + y["cs"] and y["r"] + y["rs"] == at_row]
                 under = [y for y in self.cells if y["c"] <= c < y["c"] + y["cs"] and y["r"] == at_row + 1]
                 like = (((above or under) if below else (under or above)) or [self.cells[0]])[0]
@@ -674,8 +640,6 @@ class Table:
                     span["w"] += w
                     r += span["rs"]
                     continue
-                # 한컴: 기준 칸(오른쪽에 넣으면 왼쪽 칸, 왼쪽에 넣으면 오른쪽 칸)을 그대로 복사하고(합친 줄 수도 같게),
-                # 기준 칸의 맞닿은 변은 기준 칸의 반대쪽 변으로 바꾼다
                 left_ = [y for y in self.cells if y["r"] <= r < y["r"] + y["rs"] and y["c"] + y["cs"] == at_col]
                 right_ = [y for y in self.cells if y["r"] <= r < y["r"] + y["rs"] and y["c"] == at_col + 1]
                 like = (((left_ or right_) if right else (right_ or left_)) or [self.cells[0]])[0]
@@ -697,7 +661,6 @@ class Table:
         x = self.at(ref)
         r = x["r"]
         h = self.row_height(r)
-        # 한컴: 지운 줄 첫 칸의 위 변이 새 경계 변이 된다 — 맨 윗줄이면 아래 칸의 위 변, 아니면 위 칸의 아래 변
         first = min((y for y in self.cells if y["r"] == r), key=lambda y: y["c"], default=None)
         if first is not None:
             nbs = [(y, "bottom") for y in self.cells if y["r"] + y["rs"] == r] or \
@@ -707,7 +670,7 @@ class Table:
         keep = []
         for y in self.cells:
             if y["r"] == r:
-                if y["rs"] > 1:      # 이 줄에서 시작해 아래로 합친 칸: 아래 줄로 내려 한 줄 줄인다
+                if y["rs"] > 1:
                     y["rs"] -= 1
                     y["h"] = max(y["h"] - h, 282)
                     keep.append(y)
@@ -730,7 +693,6 @@ class Table:
         x = self.at(ref)
         c = x["c"]
         w = self.col_width(c)
-        # 한컴: 지운 칸 첫 칸의 왼 변이 새 경계 변이 된다 — 맨 왼쪽 칸이면 오른쪽 칸의 왼 변, 아니면 왼쪽 칸의 오른 변
         first = min((y for y in self.cells if y["c"] == c), key=lambda y: y["r"], default=None)
         if first is not None:
             nbs = [(y, "right") for y in self.cells if y["c"] + y["cs"] == c] or \
@@ -760,8 +722,6 @@ class Table:
         self.write_back()
 
     def collapse(self):
-        """어느 칸도 시작하지 않는 줄(위에서 합친 칸만 지나가는 줄)은 한컴처럼 없앤다.
-        칸도 같게 본다(줄 쪽만 실측)."""
         for r in range(self.rows - 1, 0, -1):
             if not any(y["r"] == r for y in self.cells):
                 for y in self.cells:
@@ -864,9 +824,6 @@ class Table:
         self.doc.touch(self.doc.owner_para(self.el))
 
     def border(self, rng, line="solid", width="0.12mm", color="#000000", sides="all"):
-        """한컴처럼 칸 격자 한 칸 단위로 본다: 선택 칸(합친 칸은 통째)끼리 맞닿지 않은 변이 바깥이다.
-        칸의 한 변이 모두 바깥이면 그 변을, 맞닿은 범위 밖 칸이 있으면 그 칸의 마주 보는 변도 칠한다.
-        한 변이 일부만 바깥이면(합친 칸 옆) 그 칸의 변은 두고 범위 밖 이웃 칸의 변만 칠한다."""
         cells, _ = self.block(rng)
         w = re.sub(r"\s*mm$", "", str(width)).strip() + " mm"
         e = (self.doc.LINE.get(line, "SOLID"), w, hexcolor(color))
@@ -879,7 +836,7 @@ class Table:
                     owner[(c, r)] = y
         sel = {id(y) for y in cells}
         face = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
-        edits = {}                                # id(칸) → (칸, {변: 선})
+        edits = {}
 
         def put(y, side):
             edits.setdefault(id(y), (y, {}))[1][side] = e
@@ -933,7 +890,6 @@ class Table:
         self.doc.touch(self.doc.owner_para(self.el))
 
 
-# ───────────────────────── 명령 ─────────────────────────
 class Editor:
     def __init__(self, doc):
         self.d = doc
@@ -945,9 +901,7 @@ class Editor:
             raise ValueError(f"직접 경로에 없는 명령: {o['op']} (한컴이 있으면 --engine com)")
         return f(o)
 
-    # ---- 대상 ----
     def _target_ranges(self, o):
-        """[(문단, 시작, 끝)] — find(+nth) · para · table+cells · all."""
         d = self.d
         if "find" in o:
             ms = d.matches(o["find"], o.get("regex", False))
@@ -987,7 +941,6 @@ class Editor:
         return by.values()
 
     def _point(self, o):
-        """넣을 자리: (문단, 위치). at·after·before·para_end·table+cell."""
         d = self.d
         if "table" in o and "cell" in o:
             y = d.table(o["table"]).at(o["cell"])
@@ -996,7 +949,7 @@ class Editor:
         if "after" in o or "before" in o:
             key = "after" if "after" in o else "before"
             ms = d.matches(o[key])
-            n = int(o.get("nth", 1))                 # 음수는 뒤에서부터(-1 = 마지막)
+            n = int(o.get("nth", 1))
             if len(ms) < abs(n) or n == 0:
                 raise ValueError(f"'{o[key]}'을(를) 찾지 못했습니다")
             p, s, e = ms[n - 1] if n > 0 else ms[n]
@@ -1039,7 +992,6 @@ class Editor:
         p.addnext(q)
         return q
 
-    # ---- 글 ----
     def op_text(self, o):
         p, pos = self._point(o)
         lines = str(o["text"]).split("\n")
@@ -1069,7 +1021,6 @@ class Editor:
                  "page_break_before", "keep_with_next", "keep_lines", "widow_orphan", "word_wrap")
 
     def op_p(self, o):
-        """문서 끝에 새 문단(문단 모양·글자 모양 함께, runs로 글자 모양 나눔). 문서가 비어 있으면 첫 문단을 쓴다."""
         d = self.d
         body = d.body()
         last = body[-1]
@@ -1082,7 +1033,7 @@ class Editor:
         self._used = True
         if empty:
             q = last
-            keep = [i for i in explode(q) if i.kind == "obj"]       # 첫 문단의 secPr·단 컨트롤은 둔다
+            keep = [i for i in explode(q) if i.kind == "obj"]
         else:
             q = self._new_para_after(last)
             keep = []
@@ -1099,13 +1050,13 @@ class Editor:
             look.update({k: r[k] for k in self.CHAR_KEYS if k in r})
             ra = {"charPrIDRef": d.charpr(base_cp, look)}
             items += [Item("ch", c, ra) for c in str(r.get("text", ""))]
-        if empty:                                       # 첫 문단의 구역·단 정의 run도 새 글자 모양을 따른다(한컴 저장본과 같게)
+        if empty:
             for i in keep:
                 i.run = dict(ra)
         if not any(i.kind == "ch" for i in items):
-            items.append(Item("empty", None, ra))      # 빈 문단의 줄 높이 = 문단 끝 표시의 글자 모양(한컴: 간격용 4~6pt 문단)
+            items.append(Item("empty", None, ra))
         implode(q, items)
-        if o.get("columns"):                            # 이 문단부터 단 수를 바꾼다(한컴 '다단 설정 나누기': 문단 첫 run의 colPr)
+        if o.get("columns"):
             c = o["columns"] if isinstance(o["columns"], dict) else {"count": int(o["columns"])}
             for old in q.iter(HP + "colPr"):
                 old.getparent().getparent().remove(old.getparent())
@@ -1122,7 +1073,6 @@ class Editor:
         return "문단"
 
     def op_page_hide(self, o):
-        """그 쪽(기본 첫 쪽)의 머리말·꼬리말·쪽 번호 등을 감춘다. 한컴처럼 문단의 글 run 안 글 앞에 pageHiding 컨트롤."""
         att = {"hideHeader": "1" if o.get("header", True) else "0", "hideFooter": "1" if o.get("footer") else "0",
                "hideMasterPage": "1" if o.get("master") else "0", "hideBorder": "1" if o.get("border") else "0",
                "hideFill": "1" if o.get("fill") else "0", "hidePageNum": "1" if o.get("page_number", True) else "0"}
@@ -1157,7 +1107,7 @@ class Editor:
         for p, spans in self._group(self._target_ranges(o)):
             items = explode(p)
             for s, e in sorted(spans, reverse=True):
-                items[s:e] = [i for i in items[s:e] if i.kind == "obj"]   # 개체는 남긴다
+                items[s:e] = [i for i in items[s:e] if i.kind == "obj"]
                 n += 1
             implode(p, items or [Item("empty", None, {"charPrIDRef": "0"})])
             self.d.touch(p)
@@ -1220,14 +1170,13 @@ class Editor:
             self.d.touch(p)
         return f"{len(ps)}곳 목록({kind})"
 
-    # ---- 표 ----
     def op_table_create(self, o):
         d = self.d
         data = o.get("data") or []
         rows = int(o.get("rows") or len(data) or 2)
         cols = int(o.get("cols") or max((len(r) for r in data), default=2))
-        width = d.text_width(d.secprs()[0]) - 566   # 한컴 TableCreate '단 폭에 맞춤' = 단 폭 − 566
-        base = d.base_style()                     # 칸 문단 = 0번 스타일(바탕글)이 가리키는 모양(한컴과 같게)
+        width = d.text_width(d.secprs()[0]) - 566
+        base = d.base_style()
         bpp = base.get("paraPrIDRef") if base is not None else "0"
         bcp = base.get("charPrIDRef") if base is not None else "0"
         if o.get("col_widths_mm"):
@@ -1246,12 +1195,16 @@ class Editor:
         etree.SubElement(tbl, HP + "pos", {"treatAsChar": "1", "affectLSpacing": "0", "flowWithText": "1", "allowOverlap": "0",
                                            "holdAnchorAndSO": "0", "vertRelTo": "PARA", "horzRelTo": "COLUMN", "vertAlign": "TOP",
                                            "horzAlign": "LEFT", "vertOffset": "0", "horzOffset": "0"})
-        etree.SubElement(tbl, HP + "outMargin", {"left": "283", "right": "283", "top": "283", "bottom": "283"})
-        etree.SubElement(tbl, HP + "inMargin", {"left": "510", "right": "510", "top": "141", "bottom": "141"})
+        om = o.get("out_margin_mm") or {}
+        etree.SubElement(tbl, HP + "outMargin", {k: str(mm(float(om[k]))) if k in om else "283" for k in ("left", "right", "top", "bottom")})
+        cm = str(mm(float(o["cell_margin_mm"]))) if o.get("cell_margin_mm") is not None else "510"
+        cv = str(mm(float(o["cell_margin_v_mm"]))) if o.get("cell_margin_v_mm") is not None else "141"
+        has_margin = "1" if o.get("cell_margin_v_mm") is not None else "0"
+        etree.SubElement(tbl, HP + "inMargin", {"left": cm, "right": cm, "top": cv, "bottom": cv})
         for r in range(rows):
             tr = etree.SubElement(tbl, HP + "tr")
             for c in range(cols):
-                tc = etree.SubElement(tr, HP + "tc", {"name": "", "header": "0", "hasMargin": "0", "protect": "0",
+                tc = etree.SubElement(tr, HP + "tc", {"name": "", "header": "0", "hasMargin": has_margin, "protect": "0",
                                                       "editable": "0", "dirty": "0", "borderFillIDRef": bf})
                 sub = etree.SubElement(tc, HP + "subList", {"id": "", "textDirection": "HORIZONTAL", "lineWrap": "BREAK",
                                                             "vertAlign": "CENTER", "linkListIDRef": "0", "linkListNextIDRef": "0",
@@ -1260,7 +1213,7 @@ class Editor:
                                                      "columnBreak": "0", "merged": "0"})
                 v = str(data[r][c]) if r < len(data) and c < len(data[r]) else ""
                 ra = {"charPrIDRef": bcp}
-                lines = v.split("\n")                     # 한컴 text(): 줄바꿈 = 문단 나눔(58개 명령 첫 표: 칸 안 2문단)
+                lines = v.split("\n")
                 implode(p, [Item("ch", ch, ra) for ch in lines[0]] or [Item("empty", None, ra)])
                 cur = p
                 for line in lines[1:]:
@@ -1271,8 +1224,7 @@ class Editor:
                 etree.SubElement(tc, HP + "cellAddr", {"colAddr": str(c), "rowAddr": str(r)})
                 etree.SubElement(tc, HP + "cellSpan", {"colSpan": "1", "rowSpan": "1"})
                 etree.SubElement(tc, HP + "cellSz", {"width": str(cws[c]), "height": "282"})
-                etree.SubElement(tc, HP + "cellMargin", {"left": "510", "right": "510", "top": "141", "bottom": "141"})
-        # 칸 글 모양·머리줄·정렬·칸 여백(한컴 경로와 같은 옵션)
+                etree.SubElement(tc, HP + "cellMargin", {"left": cm, "right": cm, "top": cv, "bottom": cv})
         look = {k: o[k] for k in self.CHAR_KEYS if k in o}
         if look:
             cp = d.charpr(bcp, look)
@@ -1281,13 +1233,11 @@ class Editor:
         cell_pp = {}
         if o.get("align"):
             cell_pp["align"] = o["align"]
-        if o.get("pad_pt"):
+        if o.get("pad_pt") is not None:
             cell_pp.update(before_pt=o["pad_pt"], after_pt=o["pad_pt"], line_spacing=o.get("cell_line_spacing", 130))
         if o.get("word_wrap"):
             cell_pp["word_wrap"] = o["word_wrap"]
         elif o.get("align"):
-            # 한컴: 칸 정렬(TableCellAlign)을 하면 칸 문단 줄 나눔이 어절 단위(BREAK_WORD)가 된다. 정렬을 안 준 표는 기본값 그대로
-            # (새 문서 58개 명령: 정렬 준 표 5개 = 어절, 정렬 없는 제목줄 표 6개 = 글자)
             cell_pp["word_wrap"] = "word"
         if cell_pp:
             ppid = d.parapr(bpp, cell_pp)
@@ -1297,18 +1247,15 @@ class Editor:
             hcp = d.charpr(bcp, {**look, "bold": True})
             hpp = d.parapr(bpp, {**cell_pp, "align": "center"})
             hbf = d.borderfill(bf, fill=o.get("header_fill", "#D9D9D9"))
-            for tc in tbl.find(HP + "tr").findall(HP + "tc"):
+            for tc in [tc for tr in tbl.findall(HP + "tr")[:max(1, int(o.get("header_rows", 1)))] for tc in tr.findall(HP + "tc")]:
                 tc.set("borderFillIDRef", hbf)
-                tc.set("header", "1")                # 제목 셀: 쪽이 넘어가면 다음 쪽에 머리 줄 반복
+                tc.set("header", "1")
                 for q_ in tc.iter(HP + "p"):
                     q_.set("paraPrIDRef", hpp)
                 for r_ in tc.iter(HP + "run"):
                     r_.set("charPrIDRef", hcp)
-        # 표는 자기 문단에(한컴과 같이 run 안에 표 + 빈 글). 한컴 경로처럼 앞 문단을 나눈 새 문단: 스타일·글자 모양은
-        # 앞 문단 것을 잇고, 문단 모양은 앞 문단 모양에서 목록·들여쓰기·간격만 뺀다
         p, pos = self._point(o)
         anchor = self._run_at(explode(p), pos)
-        # 한컴 TableCreate는 바로 앞 표의 위치·바깥 여백·배치를 물려준다(앞 표가 없으면 단 기준·283)
         prev = None
         for sec in d.sections:
             for el in sec.iter(HP + "tbl", HP + "p"):
@@ -1323,35 +1270,31 @@ class Editor:
             for k in ("textWrap", "textFlow"):
                 if prev.get(k):
                     tbl.set(k, prev.get(k))
-            for name in ("pos", "outMargin"):
+            for name in ("pos",) + (() if o.get("out_margin_mm") else ("outMargin",)):
                 src, dst = prev.find(HP + name), tbl.find(HP + name)
                 if src is not None:
                     for k, v in src.attrib.items():
                         dst.set(k, v)
-        if o.get("inline") is False:                 # 글자처럼 취급하지 않음(자리 차지) — 한 쪽보다 긴 표가 쪽을 넘어 나뉜다
+        if o.get("inline") is False:
             tbl.find(HP + "pos").attrib.update({"treatAsChar": "0", "flowWithText": "1", "vertRelTo": "PARA",
                                                 "horzRelTo": "COLUMN", "vertOffset": "0", "horzOffset": "0",
                                                 "horzAlign": {"left": "LEFT", "right": "RIGHT"}.get(o.get("table_align"), "CENTER")})
             tbl.set("textWrap", "TOP_AND_BOTTOM")
-            tbl.set("pageBreak", "TABLE")             # 쪽 경계에서 행 단위로 나눈다(한 행을 두 쪽에 쪼개지 않게 — 실측 확인 대상)
-        elif o.get("inline") is True:                # 글자처럼 취급(앞 표가 자리 차지여도 이 표는 글자처럼)
+            tbl.set("pageBreak", o.get("split", "TABLE"))
+        elif o.get("inline") is True:
             tbl.find(HP + "pos").attrib.update({"treatAsChar": "1", "vertRelTo": "PARA", "horzRelTo": "COLUMN",
                                                 "vertOffset": "0", "horzOffset": "0", "horzAlign": "LEFT"})
         q = self._new_para_after(p)
-        # 쪽 나눔·줄 묶기는 앞 문단에서 물려받지 않는다(앞 p의 page_break_before가 표 문단·꼬리 문단으로 새어 빈 쪽 2장 — 2026-10-21)
         q.set("paraPrIDRef", d.parapr(p.get("paraPrIDRef", "0"), {
             "align": o.get("table_align", "center"), "left_mm": 0, "indent_mm": 0, "before_pt": 0, "after_pt": 0,
             "line_spacing": 100, "keep_with_next": bool(o.get("keep_with_next")), "page_break_before": False,
             "keep_lines": False, "heading": ("NONE", 0, 0)}))
         implode(q, [Item("obj", tbl, anchor), Item("empty", None, anchor)])
-        if o.get("page_break"):                      # 표 문단을 새 쪽에서 시작(장 제목 띠 등)
+        if o.get("page_break"):
             q.set("pageBreak", "1")
         if not ("after" in o or "before" in o or "para_end" in o or "cell" in o):
-            # 한컴은 문서 끝에 표를 만들면 표 문단 아래에 같은 모양의 빈 문단을 하나 남긴다(빠지면 아래 내용이 한 줄씩 올라온다)
             tail = self._new_para_after(q, like=q)
             if o.get("keep_with_next") and o.get("keep_with_next") != "chain":
-                # 표 문단만 다음 문단과 붙이고 아래 남는 빈 문단은 붙이지 않는다(한컴 6곳). "chain"이면 빈 문단도 붙여
-                # 장 제목 띠가 다음 내용과 같은 쪽에 가게 한다(빈 문단에서 끊겨 제목만 쪽 끝에 남았다 — 2026-10-21)
                 tail.set("paraPrIDRef", d.parapr(q.get("paraPrIDRef"), {"keep_with_next": False}))
             implode(tail, [Item("empty", None, anchor)])
         if "after" in o or "before" in o or "para_end" in o:
@@ -1404,7 +1347,6 @@ class Editor:
         self.d.table(o["table"]).set_text(o["cell"], o["text"])
         return "칸 글 " + o["cell"]
 
-    # ---- 그림 ----
     def op_image(self, o):
         from PIL import Image
         d = self.d
@@ -1458,7 +1400,7 @@ class Editor:
         etree.SubElement(pic, HP + "outMargin", {"left": "0", "right": "0", "top": "0", "bottom": "0"})
         sc = etree.SubElement(pic, HP + "shapeComment")
         sc.text = f"그림입니다.\n원본 그림의 이름: {os.path.basename(path)}\n원본 그림의 크기: 가로 {pw}pixel, 세로 {ph}pixel"
-        if o.get("over"):                         # 도장·서명: 그 글자 위에 겹친다(글 앞으로 띄움)
+        if o.get("over"):
             p, pos, note = self._over_spot(o, pic, W, H)
         else:
             p, pos = self._point(o)
@@ -1473,15 +1415,12 @@ class Editor:
     WRAP = {"front": "IN_FRONT_OF_TEXT", "behind": "BEHIND_TEXT"}
 
     def _float(self, pic, how, h_off, v_off):
-        """글자처럼 취급하지 않고 문단 기준으로 띄운다. 음수 위치는 한컴처럼 부호 없는 32비트로 적는다(그냥 음수면 0이 됨)."""
         pic.set("textWrap", self.WRAP.get(how, "IN_FRONT_OF_TEXT"))
         pic.find(HP + "pos").attrib.update({"treatAsChar": "0", "allowOverlap": "1", "flowWithText": "1", "vertRelTo": "PARA",
                                             "horzRelTo": "PARA", "vertAlign": "TOP", "horzAlign": "LEFT",
                                             "vertOffset": str(int(v_off) & 0xFFFFFFFF), "horzOffset": str(int(h_off) & 0xFFFFFFFF)})
 
     def _over_spot(self, o, pic, W, H):
-        """o['over'] 글(nth번째, 기본 마지막)을 품은 문단과 그 글 자리. 그림 가운데가 그 글 가운데에 오게 위치를 어림한다:
-        줄 배치(linesegarray)가 있으면 그 줄의 x·y·폭을, 없으면 칸·본문 폭을 쓰고, 글 폭은 글자 크기 × (한글 1·영숫자 0.55·빈칸 0.5)."""
         import hwp_typeset as ts
         d = self.d
         hits = d.matches(o["over"])
@@ -1494,11 +1433,10 @@ class Editor:
         for i, ln in enumerate(lines):
             if ln["textpos"] <= a:
                 line = (ln, lines[i + 1]["textpos"] if i + 1 < len(lines) else len(text))
-        # 글자 크기: 그 글이 든 run의 글자 모양
         cps = {cp.get("id"): int(cp.get("height", 1000)) for cp in d.reflist("charProperties")}
         run = self._run_at(explode(p), a)
-        size = cps.get((run or {}).get("charPrIDRef", "0"), 1000)          # HWPUNIT(1pt = 100)
-        if line:                                  # 줄 세로 자리는 칸(본문) 위에서 잰 값 → 문단 첫 줄 기준으로
+        size = cps.get((run or {}).get("charPrIDRef", "0"), 1000)
+        if line:
             ln, end = line
             x0, lw, y0, lh, s = ln["horzpos"], ln["horzsize"], ln["vertpos"] - lines[0]["vertpos"], ln["vertsize"], ln["textpos"]
         else:
@@ -1520,20 +1458,17 @@ class Editor:
         v_off = cy - H / 2 + mm(float(o.get("dy_mm", 0)))
         anchor, at = p, a
         if v_off < 0 and lines:
-            # 한컴은 음수 세로 위치를 0으로 자른다(부호 없는 값으로 적어도 — 2026-10-21 실측). 그림이 문단 위로 올라가야 하면
-            # 같은 칸(본문)의 앞 문단에 붙이고 그 문단 첫 줄에서 잰 양수 위치를 준다
             want = lines[0]["vertpos"] + v_off
             for q in reversed(list(p.itersiblings(HP + "p", preceding=True))):
                 ql = ts.lines_of(q)
                 if ql and ql[0]["vertpos"] <= want:
                     anchor, at, v_off = q, len(para_text(q).rstrip("\r\n")), want - ql[0]["vertpos"]
-            if anchor is not p:                   # 앞 문단 기준 가로 위치: 두 문단 첫 줄 시작 차이만큼 옮긴다
+            if anchor is not p:
                 h_off += lines[0]["horzpos"] - ts.lines_of(anchor)[0]["horzpos"]
         self._float(pic, o.get("float", "front"), h_off, v_off)
         where = "" if anchor is p else ", 앞 문단에 붙임"
         return anchor, at, f"('{o['over']}' 위에 겹침, 가로 {h_off / 283.46:+.1f}mm·세로 {v_off / 283.46:+.1f}mm{where}, 쪽 그림으로 확인)"
 
-    # ---- 머리말·꼬리말·쪽 ----
     def _headfoot(self, o, tag):
         d = self.d
         page = {"both": "BOTH", "even": "EVEN", "odd": "ODD"}[o.get("page", "both")]
@@ -1613,18 +1548,16 @@ class Editor:
             if "height_mm" in o:
                 pr.set("height", str(mm(o["height_mm"])))
             if "landscape" in o:
-                pr.set("landscape", "NARROWLY" if o["landscape"] else "WIDELY")   # OWPML: 가로=NARROWLY
+                pr.set("landscape", "NARROWLY" if o["landscape"] else "WIDELY")
             for k in ("left", "right", "top", "bottom", "header", "footer", "gutter"):
                 if k in o.get("margins_mm", {}):
                     m.set(k, str(mm(o["margins_mm"][k])))
-            if "footnote_place" in o:          # 각주 자리: each(단마다)·merged(전 단 가로지르기)·right(오른쪽 단)
+            if "footnote_place" in o:
                 pl = secpr.find(f"{HP}footNotePr/{HP}placement")
                 pl.set("place", {"each": "EACH_COLUMN", "merged": "MERGED_COLUMN", "right": "RIGHT_MOST_COLUMN"}[o["footnote_place"]])
-        # 너비가 고정된 표 칸·글상자 안 줄 배치는 그대로 둔다 — 다 지우면 한컴이 원본과 다르게 줄을 나눈다
         self.d.relayout_all = self.d.relayout_all or "page"
         return "쪽 설정"
 
-    # ---- 누름틀·각주 ----
     def op_field(self, o):
         p, pos = self._point(o)
         items = explode(p)
@@ -1648,7 +1581,6 @@ class Editor:
         return "누름틀 " + o["name"]
 
     def fields(self):
-        """{이름: [(문단, begin 위치, end 위치)]}"""
         out = {}
         for p in self.d.all_paras():
             items = explode(p)
@@ -1697,7 +1629,7 @@ class Editor:
                                              "columnBreak": "0", "merged": "0"})
         qa = {"charPrIDRef": st.get("charPrIDRef") if st is not None else "0"}
         look = {k: o[k] for k in self.CHAR_KEYS if k in o}
-        if look:                                        # 각주 글의 글자 모양(글꼴·크기)
+        if look:
             qa = {"charPrIDRef": d.charpr(qa["charPrIDRef"], look)}
         pk = {k: o[k] for k in self.PARA_KEYS if k in o}
         if pk:
@@ -1717,7 +1649,6 @@ class Editor:
         self._note(o, "endNote", "Endnote", "ENDNOTE")
         return "미주"
 
-    # ---- 바꾸기 ----
     def op_replace(self, o):
         d = self.d
         find, to = o["find"], o.get("to", "")
@@ -1769,7 +1700,6 @@ class Editor:
             d.touch(p)
         return f"{n}곳 바꿈"
 
-    # ---- 합치기 ----
     def op_merge(self, o):
         other = Hwpx(os.path.abspath(o["file"])) if str(o["file"]).lower().endswith(".hwpx") else None
         if other is None:
@@ -1779,7 +1709,6 @@ class Editor:
 
 
 def merge_docs(d, other, brk="page"):
-    """other의 본문을 d 끝에 붙인다. 글자·문단 모양·테두리·스타일·번호·글꼴·그림 id를 d 쪽으로 옮겨 단다."""
     maps = {"charPr": {}, "paraPr": {}, "borderFill": {}, "style": {}, "numbering": {}, "bullet": {}, "tabPr": {}, "bin": {}}
     font_map = {}
     for ff in other.reflist("fontfaces"):
@@ -1845,7 +1774,6 @@ def merge_docs(d, other, brk="page"):
             new.set("nextStyleIDRef", nid)
             d._add("styles", new)
             maps["style"][s.get("id")] = nid
-    # 그림
     man_o = other.hpf.find(OPF + "manifest")
     man_d = d.hpf.find(OPF + "manifest")
     used = {i.get("id") for i in man_d}
@@ -1872,7 +1800,6 @@ def merge_docs(d, other, brk="page"):
                 "binaryItemIDRef": "bin"}
     count = 0
     if brk in ("page", "section"):
-        # 한컴 InsertFile(KeepSection=1)처럼 붙는 문서의 구역(용지·여백·머리말)을 지킨다 → 구역마다 새 section 파일
         man = d.hpf.find(OPF + "manifest")
         spine = d.hpf.find(OPF + "spine")
         for sec in other.sections:
@@ -1884,7 +1811,7 @@ def merge_docs(d, other, brk="page"):
                         el.set(att, maps[key][v])
                 if el.tag == HP + "secPr" and el.get("outlineShapeIDRef") in maps["numbering"]:
                     el.set("outlineShapeIDRef", maps["numbering"][el.get("outlineShapeIDRef")])
-            for ls in list(q.iter(HP + "linesegarray")):    # 붙인 문서의 줄 배치는 지운다(남기면 한컴이 옛 줄 배치를 믿어 붙인 쪽이 어긋난다)
+            for ls in list(q.iter(HP + "linesegarray")):
                 ls.getparent().remove(ls)
             k = len(d.sec_names)
             name = f"Contents/section{k}.xml"
@@ -1910,7 +1837,7 @@ def merge_docs(d, other, brk="page"):
                 ls.getparent().remove(ls)
             if k == 0:
                 sp = q.find(f"{HP}run/{HP}secPr")
-                if brk != "section" and sp is not None:   # 쪽 나눔이면 붙는 문서의 구역 설정은 버린다
+                if brk != "section" and sp is not None:
                     run = sp.getparent()
                     for c in list(run):
                         if local(c.tag) == "secPr" or (local(c.tag) == "ctrl" and len(c) and local(c[0].tag) == "colPr"):
@@ -1921,25 +1848,20 @@ def merge_docs(d, other, brk="page"):
                     q.set("pageBreak", "1" if brk == "page" else "0")
             last.append(q)
             count += 1
-    return count                                 # 붙인 문단의 줄 배치만 지웠다. 기존 문단은 그대로(한컴 경로와 같게)
+    return count
 
 
-# ───────────────────────── 바깥에서 쓰는 함수 ─────────────────────────
 def hwp_to_hwpx_direct(src, dst):
-    """한컴 없이 HWP→HWPX. 우리 변환기 hwp5_to_hwpx를 먼저 쓴다(2026-10-16: 한컴 정답지 339개와 요소 대조, 한컴 눈 시험
-    116개 모두 열림·쪽 수 같음). 그것이 실패하면 vendor/hwp2hwpx로. → (뺀 묶음 도형 수, 쓴 변환기, 경고 목록)"""
     try:
         import hwp5_to_hwpx
         warns = hwp5_to_hwpx.convert(src, dst)
         return 0, "우리 변환기 hwp5_to_hwpx", warns
-    except Exception as e:                      # noqa: BLE001 — 변환기 하나가 못 하면 다른 것으로
+    except Exception as e:
         first = f"우리 변환기 실패({str(e)[:80]}) → vendor/hwp2hwpx"
     return _vendor_hwp_to_hwpx(src, dst), "vendor/hwp2hwpx", [first]
 
 
 def _vendor_hwp_to_hwpx(src, dst):
-    """vendor/hwp2hwpx(jkf87/hwp2hwpx-python-refactor, Apache-2.0)를 이 프로세스에서 부른다.
-    변환 뒤 한컴이 죽는 빈 묶음 도형을 뺀다(sanitize_converted). 뺀 개수를 돌려준다."""
     import sys
     vend = os.path.join(HERE, "vendor")
     if vend not in sys.path:
@@ -1955,8 +1877,6 @@ def _vendor_hwp_to_hwpx(src, dst):
 
 
 def fixed_width(p):
-    """너비가 고정된(ABSOLUTE) 표 칸·글상자 안 문단이면 True — 쪽 여백·용지가 바뀌어도 그 줄 배치는 그대로다.
-    각주·미주·머리말·꼬리말은 쪽(단) 너비를 따른다."""
     for a in p.iterancestors():
         tag = local(a.tag)
         if tag in ("footNote", "endNote", "header", "footer"):
@@ -1968,7 +1888,6 @@ def fixed_width(p):
 
 
 def first(*xs):
-    """None이 아닌 첫 값. lxml 요소는 자식이 없으면 거짓이라 `or`로 이으면 안 된다."""
     return next((x for x in xs if x is not None), None)
 
 
@@ -1976,8 +1895,6 @@ SHAPES = {"line", "rect", "ellipse", "arc", "polygon", "curve", "connectLine", "
 
 
 def sanitize_converted(path):
-    """hwp2hwpx는 묶음 개체(container)를 속 도형 없이 빈 껍데기로 쓴다 → 한컴 2024가 배치하다 죽는다.
-    속이 빈 container를 빼고 뺀 개수를 돌려준다."""
     with zipfile.ZipFile(path) as z:
         files = {i.filename: z.read(i.filename) for i in z.infolist()}
         names = z.namelist()
@@ -1999,7 +1916,6 @@ def sanitize_converted(path):
 
 
 def edit(src, out, ops, keep_going=False):
-    """src(HWPX·HWP 또는 None=새 문서) → ops → out(.hwpx). 진행 줄을 yield."""
     import tempfile
     if not out.lower().endswith(".hwpx"):
         raise ValueError("직접 경로는 HWPX로 저장합니다(-o 이름.hwpx). HWP로 저장하려면 한컴 경로이거나, 원본이 HWP이고 replace·fill만일 때")
@@ -2025,7 +1941,6 @@ def edit(src, out, ops, keep_going=False):
 
 
 def outline(path):
-    """본문 문단(0부터)과 표(1부터, 문서 순서·칸 안 표 포함) 목록. HWP·HWPX 모두 한컴 없이."""
     head = open(path, "rb").read(8)
     if head.startswith(b"PK"):
         d = Hwpx(path)
@@ -2073,7 +1988,7 @@ def _hwp5_outline(path):
                     for tag2, lv2, d2 in recs[i + 1:i + 40]:
                         if tag2 == TABLE and len(d2) >= 8:
                             rows, cols = struct.unpack_from("<HH", d2, 4)
-                        if tag2 == PARA_TEXT and not first and rows:   # TABLE 앞 문단은 캡션
+                        if tag2 == PARA_TEXT and not first and rows:
                             first = hwp5_text(d2)
                         if rows and first:
                             break

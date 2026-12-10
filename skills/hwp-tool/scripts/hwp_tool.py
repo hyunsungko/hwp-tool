@@ -1,36 +1,14 @@
 # -*- coding: utf-8 -*-
-"""HWP·HWPX를 AI 에이전트가 읽고·고치고·새로 쓰고·바꾸는 명령 하나.
-
-  read <파일> [--format md|text|json|chunks] [--engine auto|direct|kordoc|com] [-o 출력]   내용 읽기(병합 칸 표는 HTML 표)
-  diff <원본> <새 파일> · lint <파일> · redact <파일…> · kordoc <명령…>   신구대조·표기 검수·개인정보 마스킹(kordoc, MIT)
-  outline <파일>                                    본문 문단 번호·표 번호(edit에서 쓰는 번호)
-  edit <파일|new> -o <새 파일> --ops ops.json [--op '{...}'] [--engine auto|com|direct] [--check 폴더]
-  exam build|check|fix|diff …                       시험지 초안·점검·자동 고침·편집 전후 비교(hwp_exam.py)
-                                                    글자·문단·스타일·표·그림·머리말·쪽·누름틀·각주·목록·바꾸기·합치기(OPS.md)
-  render <파일> -o <폴더> · compare <원본> <새 파일> -o <폴더> · check <파일> [--roundtrip 폴더]   쪽 그림·검증
-  actions [검색어] [--items]                         한글 액션 표 찾기(액션 표 파일이 있을 때)
-  info · replace · fields · fill · export-json · import-json · write · convert   (1판 명령, 그대로)
-
-엔진: 한컴이 있으면 한컴 COM(hwp_com.py), 없으면 HWPX 직접(hwpx_direct.py)·HWP 글 바꾸기 직접(hwp5_direct.py).
-원본은 고치지 않는다: -o 가 원본과 같으면 멈춘다.
-"""
 import argparse, html, io, json, os, re, shutil, struct, sys, time, zipfile
-
-# ───────────────────────── 공통 문서 모양: 문단과 표 ─────────────────────────
-# 블록 = ("p", 글) 또는 ("table", [[칸 글, ...], ...])  — 칸 글 안의 줄바꿈은 <br>로 바꿔 Markdown 표에 담는다.
-# 표 값이 Table이면 병합 칸·칸 안 블록(안쪽 표 포함)도 함께 든다: 그런 표는 Markdown에서 HTML 표(rowspan·colspan)로 쓴다
-# (2026-10-26 0032: Markdown 표는 병합을 빈 칸으로 풀어 표 구조를 잃었다 — kordoc은 HTML 표로 보존).
 
 
 class Table(list):
-    """[[칸 글]] 격자 그대로 쓰는 표 블록 값. cells = [(행, 열, 행합침, 열합침, 칸 안 블록)]."""
     def __init__(self, rows, cells=()):
         super().__init__(rows)
         self.cells = list(cells)
 
     @property
     def rich(self):
-        """병합 칸이나 안쪽 표가 있어 Markdown 표로는 구조를 못 담는 표인가."""
         return len(self.cells) <= MAX_CELLS and any(
             rs > 1 or cs > 1 or any(b[0] == "table" for b in inner) for _, _, rs, cs, inner in self.cells)
 
@@ -39,7 +17,6 @@ class Table(list):
 
 
 def table_html(t):
-    """병합 칸(rowspan·colspan)과 안쪽 표를 살린 HTML 표. 칸 안 문단은 <br>로 잇는다."""
     def blocks_html(blocks):
         parts = []
         for k, v in blocks:
@@ -65,11 +42,11 @@ def table_html(t):
 def to_markdown(blocks):
     out = []
     for kind, value in blocks:
-        if kind in ("p", "md"):          # md = kordoc이 읽은 Markdown 그대로
+        if kind in ("p", "md"):
             out.append(value)
-        elif kind in ("header", "footer"):   # 머리말·꼬리말: 본문과 섞이지 않게 표시해 앞뒤에
+        elif kind in ("header", "footer"):
             out += ["", f"> {value[0]}: {value[1]}", ""]
-        elif kind == "note":                 # 각주·미주: Markdown 각주 꼴, 본문에는 [^번호]
+        elif kind == "note":
             out += ["", f"[^{value[0]}]: {value[1]}"]
         elif isinstance(value, Table) and value.rich:
             out += ["", table_html(value), ""]
@@ -104,17 +81,14 @@ def to_text(blocks):
     return "\n".join(out).strip() + "\n"
 
 
-MAX_CELLS = 100_000   # 표 하나의 최대 칸 수(말뭉치 1,571개 중 가장 큰 표 13,902칸의 약 7배). 넘으면 grid가 칸 배치를 버린다
+MAX_CELLS = 100_000
 
 
 def grid(cells, rows, cols):
-    """(행, 열, 행합침, 열합침, 글) 목록 → rows×cols 표. 합친 칸은 첫 칸에만 글.
-    표 머리글의 rows·cols를 알면 그 밖의 칸은 버리고, 모르면 칸 주소로 짠다. 어느 쪽이든 MAX_CELLS를 넘지 않는다
-    (2026-10-20: 캡션을 칸으로 잘못 읽어 주소 51002×13137 → 6억 칸, 메모리 49GB)."""
     if not (rows and cols) and cells:
         rows = max([rows] + [r + 1 for r, *_ in cells])
         cols = max([cols] + [c + 1 for _, c, *_ in cells])
-    if rows * cols > MAX_CELLS:   # 크기·주소가 깨졌다: 그 표만 칸 배치를 버리고 글은 받은 순서대로 한 줄씩
+    if rows * cols > MAX_CELLS:
         print(f"경고: 표 크기 {rows}×{cols}가 상한 {MAX_CELLS:,}칸을 넘어 칸 배치 없이 글만 넣음", file=sys.stderr)
         return [[t] for *_, t in cells]
     g = [[""] * cols for _ in range(rows)]
@@ -124,10 +98,9 @@ def grid(cells, rows, cols):
     return g
 
 
-# ───────────────────────── HWP 5.x 직접 해석 ─────────────────────────
 TAG = 0x10
 PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER, TABLE = TAG + 50, TAG + 51, TAG + 55, TAG + 56, TAG + 61
-WIDE = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}   # 8글자(16바이트) 차지하는 제어
+WIDE = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
 
 
 def hwp5_records(buf):
@@ -166,7 +139,7 @@ def cell_text(blocks):
     for kind, value in blocks:
         if kind == "p":
             if value.strip(): parts.append(value)
-        else:   # 칸 안의 표는 줄로 풀어 넣는다
+        else:
             parts += [" / ".join(c for c in r if c.strip()) for r in value]
     return "\n".join(parts)
 
@@ -189,12 +162,9 @@ def read_hwp5(path):
             raise PermissionError("배포용 문서(본문 암호화) — 한컴으로만 열 수 있음")
     finally:
         ole.close()
-    # HWP는 우리 변환기(hwp5_to_hwpx)로 구역 XML을 만들어 HWPX와 같은 길로 읽는다(2026-10-20). 레코드를 따로 풀던
-    # hwp5_blocks는 표 캡션을 칸으로 읽어 6억 칸 표를 만들었고(메모리 49GB), 한컴이 저장한 HWPX와 맞는 문서도
-    # 296/341이었다(변환기 길 339/341).
     import hwp5_to_hwpx
     from lxml import etree
-    conv = hwp5_to_hwpx.Conv(path)   # 번호 정의는 변환기가 만든 header XML에서(HWPX의 header.xml과 같은 모양)
+    conv = hwp5_to_hwpx.Conv(path)
     ctx = Heads(etree.fromstring(conv.header().encode("utf-8")))
     blocks, n = [], 0
     for xml in conv.sections_xml():
@@ -205,7 +175,6 @@ def read_hwp5(path):
     return ctx.wrap(blocks), info
 
 
-# ───────────────────────── HWPX 직접 해석 ─────────────────────────
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 
 
@@ -252,7 +221,6 @@ def _cycle(chars):
     return lambda n: chars[(n - 1) % len(chars)] if n >= 1 else str(n)
 
 
-# 번호 모양(OWPML numFormat) → 숫자를 글로. 모르는 모양은 아라비아 숫자로 쓴다.
 NUM_FORMATS = {
     "DIGIT": str, "CIRCLED_DIGIT": _circled_digit,
     "ROMAN_CAPITAL": _roman, "ROMAN_SMALL": lambda n: _roman(n).lower(),
@@ -268,8 +236,6 @@ NUM_FORMATS = {
     "CIRCLED_IDEOGRAPH": _cycle("".join(chr(0x3280 + i) for i in range(10))),
 }
 PAGE_TYPES = {"EVEN": "짝수 쪽", "ODD": "홀수 쪽"}
-# 한글 기본 글머리표는 기호 글꼴(Wingdings·Symbol)의 글자 번호를 사용자 정의 영역(U+F0xx)에 담는다. 그대로 두면 읽을 수 없는
-# 글자가 되므로 흔한 것은 같은 모양의 유니코드로, 나머지 사용자 정의 영역 글자는 「•」로 쓴다.
 BULLET_PUA = {0xF06C: "●", 0xF06E: "■", 0xF075: "◆", 0xF0A7: "▪", 0xF0B7: "•", 0xF0D8: "➢", 0xF0FC: "✓"}
 
 
@@ -278,18 +244,11 @@ def bullet_char(c):
 
 
 class Heads:
-    """문서 하나를 읽는 동안의 상태.
-
-    - 문단 번호·글머리표: 문단은 paraPrIDRef로 문단 모양을 가리키고, 문단 모양의 heading(type NUMBER·BULLET·OUTLINE,
-      idRef, level)이 header의 numbering(수준별 paraHead: start·numFormat·글 틀 「^1.」)이나 bullet(char)을 가리킨다.
-      번호는 글에 들어 있지 않고 한글이 그릴 때 센다. 그래서 여기서 문서 순서대로 센다.
-    - 머리말·꼬리말·각주·미주: 문단 안 ctrl에 subList로 들어 있다. 본문 흐름에서 빼서 모았다가 wrap에서 앞뒤에 붙인다.
-    """
     def __init__(self, header=None):
         self.para, self.numbering, self.bullet = {}, {}, {}
-        self.count = {}                          # numbering id → 수준별 지금 번호
-        self.outline = None                      # 구역의 개요 번호(secPr outlineShapeIDRef)
-        self.note_fmt = {}                       # footNote·endNote → (모양, 앞 글자, 뒤 글자)
+        self.count = {}
+        self.outline = None
+        self.note_fmt = {}
         self.notes = {"footNote": 0, "endNote": 0}
         self.top, self.bottom, self.foot, self.end = [], [], [], []
         if header is None:
@@ -317,7 +276,6 @@ class Heads:
                     self.note_fmt[name[:-2]] = (f.get("type", "DIGIT"), f.get("prefixChar", ""), f.get("suffixChar", ""))
 
     def prefix(self, p):
-        """문단 앞에 한글이 그리는 번호·글머리표 글. 없으면 빈 글."""
         head = self.para.get(p.get("paraPrIDRef"))
         if not head:
             return ""
@@ -336,21 +294,20 @@ class Heads:
         for deeper in [k for k in count if k > n]:
             del count[deeper]
         text = levels[n][2]
-        for k in sorted(levels, reverse=True):          # ^10을 ^1보다 먼저
+        for k in sorted(levels, reverse=True):
             if f"^{k}" in text:
                 value = count.get(k, levels[k][0])
                 text = text.replace(f"^{k}", NUM_FORMATS.get(levels[k][1], str)(value))
         return text + " " if text else ""
 
     def furniture(self, el, text):
-        """ctrl 안의 머리말·꼬리말·각주·미주를 모은다. 각주·미주는 그 자리에 [^번호]를 남긴다. 다룬 것이 있으면 True."""
         done = False
         for x in el:
             name = _local(x)
             if name not in ("header", "footer", "footNote", "endNote"):
                 continue
             done = True
-            saved, self.count = self.count, {}         # 머리말·각주 안 문단은 본문 번호를 세지 않는다
+            saved, self.count = self.count, {}
             body = []
             for sub in (s for s in x if _local(s) == "subList"):
                 for q in sub.findall(f"{HP}p"):
@@ -390,13 +347,13 @@ def hwpx_para(p, ctx=None):
                 text.append(hwpx_t(el))
             elif el.tag == f"{HP}tbl":
                 extra += hwpx_table(el, ctx)
-            elif el.tag == f"{HP}compose":   # 글자 겹치기(①처럼 보이는 것): 글은 속성에만 있다
+            elif el.tag == f"{HP}compose":
                 text.append(el.get("composeText", ""))
             elif el.tag == f"{HP}secPr":
                 ctx.section(el)
             elif el.tag == f"{HP}ctrl" and ctx.furniture(el, text):
                 pass
-            else:   # 글상자 등: 그 안 문단 글
+            else:
                 for sub in el.iter(f"{HP}subList"):
                     for q in sub.findall(f"{HP}p"):
                         extra += [b for b in hwpx_para(q, ctx) if b[0] == "p" and b[1].strip()]
@@ -417,7 +374,7 @@ def hwpx_table(tbl, ctx=None):
     rows, cols = int(tbl.get("rowCnt", 0)), int(tbl.get("colCnt", 0))
     cells = []
     for tc in tbl.iter(f"{HP}tc"):
-        if tc.getparent().getparent() is not tbl:   # 바깥 표의 칸만
+        if tc.getparent().getparent() is not tbl:
             continue
         addr, span = tc.find(f"{HP}cellAddr"), tc.find(f"{HP}cellSpan")
         r = int(addr.get("rowAddr", 0)) if addr is not None else 0
@@ -429,11 +386,11 @@ def hwpx_table(tbl, ctx=None):
         for q in (sub.findall(f"{HP}p") if sub is not None else []):
             inner += hwpx_para(q, ctx)
         cells.append((r, c, rs, cs, inner))
-    if len(cells) == 1:                  # 한 칸짜리 겉치레 표(제목 상자·테두리 틀)는 안의 글·표를 그대로 꺼낸다
+    if len(cells) == 1:
         table = [b for b in cells[0][4] if b[0] != "p" or b[1].strip()]
     else:
         table = [("table", Table(grid([(r, c, rs, cs, cell_text(i)) for r, c, rs, cs, i in cells], rows, cols), cells))]
-    cap = tbl.find(f"{HP}caption")   # 캡션 글은 HWP 해석과 같게 표 앞(아래 캡션은 뒤) 문단으로
+    cap = tbl.find(f"{HP}caption")
     if cap is None:
         return table
     sub = cap.find(f"{HP}subList")
@@ -442,7 +399,6 @@ def hwpx_table(tbl, ctx=None):
     return table + inner if cap.get("side") == "BOTTOM" else inner + table
 
 
-# ───────────────────────── 한컴 COM ─────────────────────────
 FORMATS = {".hwp": "HWP", ".hwpx": "HWPX", ".pdf": "PDF", ".docx": "OOXML", ".html": "HTML", ".htm": "HTML",
            ".txt": "UNICODE", ".hml": "HWPML2X", ".odt": "ODT", ".rtf": "RTF"}
 
@@ -456,7 +412,7 @@ def hancom_installed():
         return False
 
 
-from hwp_com import Session as Hancom   # 창 핸들로 찾은 그 한글만 닫는다(동시 실행에도 안전)
+from hwp_com import Session as Hancom
 
 
 def com_open(hwp, path):
@@ -475,11 +431,10 @@ def com_save(hwp, out):
 
 
 def html_inline(path):
-    """한컴이 따로 쓴 스타일(.css)과 그림을 HTML 안에 넣는다(<style>, data URI). 넣은 원본 파일 목록을 돌려준다."""
     import base64
     folder = os.path.dirname(os.path.abspath(path))
     raw = open(path, "rb").read()
-    euckr = re.search(rb"charset=(euc-kr|ks_c_5601-1987)", raw[:4000], re.I)   # 한컴 「HTML」은 EUC-KR, 「HTML+」는 UTF-8
+    euckr = re.search(rb"charset=(euc-kr|ks_c_5601-1987)", raw[:4000], re.I)
     text = raw.decode("cp949" if euckr else "utf-8", errors="replace").lstrip("﻿")
     if euckr:
         text = re.sub(r"charset=(euc-kr|ks_c_5601-1987)", "charset=utf-8", text, flags=re.I)
@@ -487,7 +442,7 @@ def html_inline(path):
 
     def local(name):
         name = html.unescape(name)
-        if name.lower().startswith("file:///"):   # 「HTML」은 그림을 절대 경로로 건다
+        if name.lower().startswith("file:///"):
             name = name[8:]
         return name if os.path.isabs(name) else os.path.join(folder, name)
 
@@ -504,7 +459,7 @@ def html_inline(path):
             return m.group(0)
         used.append(f)
         mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".bmp": "image/bmp"}.get(os.path.splitext(f)[1].lower(), "image/png")
-        q = "'" if m.group(1).startswith("url") else '"'   # url(…)은 style="…" 안에 있어 작은따옴표로
+        q = "'" if m.group(1).startswith("url") else '"'
         return f'{m.group(1)}{q}data:{mime};base64,{base64.b64encode(open(f, "rb").read()).decode()}{q}'
 
     text = re.sub(r'<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"[^>]*>', css, text)
@@ -516,9 +471,6 @@ def html_inline(path):
 
 
 def com_save_html(src, out, single_file=False, plus=False):
-    """한컴으로 HTML 저장. 「HTML」이 실패하면(2단·머리말 그림이 있는 문서에서 한컴 2024가 멈추는 일이 있다) 「HTML+」로 다시 저장한다.
-    「HTML」은 글 흐름만 남아 표 양식 순서가 흐트러질 수 있다. 「HTML+」(plus)는 쪽·단·머리말을 줄 위치 그대로 그린다.
-    single_file이면 스타일·그림을 HTML 안에 넣어 한 파일로."""
     import tempfile
     work = tempfile.mkdtemp(prefix="hwp_html_") if single_file else os.path.dirname(os.path.abspath(out)) or "."
     target = os.path.join(work, "page.html") if single_file else os.path.abspath(out)
@@ -544,12 +496,11 @@ def com_save_html(src, out, single_file=False, plus=False):
         html_inline(target)
         os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
         shutil.copyfile(target, out)
-        shutil.rmtree(work, ignore_errors=True)   # 이 명령이 만든 임시 폴더
+        shutil.rmtree(work, ignore_errors=True)
     print(f"쪽수 {pages}, 형식 {used}{' · 한 파일' if single_file else ''}, 저장: {out}", file=sys.stderr)
 
 
 def hml_blocks(xml):
-    """한컴 HWPML 2.x(GetTextFile('HWPML2X'))의 BODY → 문단과 표."""
     from lxml import etree
     root = etree.fromstring(xml.encode("utf-16") if isinstance(xml, str) else xml)
     body = root.find("BODY")
@@ -560,7 +511,7 @@ def hml_blocks(xml):
         text, extra = [], []
         for t in p.findall("TEXT"):
             for node in t:
-                if node.tag == "CHAR":   # <CHAR>글<TAB/>글<NBSPACE/>글</CHAR>: 하위 표시 뒤 글(tail)까지
+                if node.tag == "CHAR":
                     text.append(node.text or "")
                     for ch in node:
                         text.append(marks.get(ch.tag, "") + (ch.tail or ""))
@@ -644,13 +595,13 @@ def read_any(path, engine="auto"):
                 return read_hwpx(path)
             if head.startswith(b"HWP Document File"[:8]):
                 raise ValueError("HWP 3.x 옛 형식")
-            got = read_textlike(path)   # 이름만 .hwp인 HWPML(XML)·HTML·글자 파일
+            got = read_textlike(path)
             if got:
                 return got
             errors.append(f"직접 해석 못 하는 형식({ext}, 앞 바이트 {head[:4].hex()})")
         except Exception as e:
             errors.append(f"직접 해석: {e}")
-    if engine in ("auto", "direct", "kordoc"):   # HWP 3·PDF·오피스·그림 OCR 등 직접 못 읽는 형식은 kordoc으로
+    if engine in ("auto", "direct", "kordoc"):
         try:
             return read_kordoc(path)
         except Exception as e:
@@ -664,10 +615,6 @@ def read_any(path, engine="auto"):
     return read_com(path)
 
 
-# ───────────────────────── kordoc (MIT, github.com/chrisryugj/kordoc) ─────────────────────────
-# 우리에게 없는 형식(HWP 3·HWPML·PDF·XLS(X)·DOCX·PPTX·그림 OCR)과 기능(신구대조·공문 표기 검수·개인정보 마스킹·
-# 한컴 없는 렌더·RAG 청크)은 kordoc을 버전 고정으로 부른다(2026-10-26 0032). 찾는 순서: KORDOC_CLI(cli.js 경로) →
-# ~/.hwp-tool/kordoc-<버전>/node_modules/kordoc/dist/cli.js → npx -y kordoc@<버전>(처음 한 번 npm에서 받음). Node.js 20+ 필요.
 KORDOC_VERSION = "4.24.6"
 
 
@@ -675,7 +622,7 @@ def kordoc_argv():
     cli = os.environ.get("KORDOC_CLI") or os.path.join(os.path.expanduser("~"), ".hwp-tool", f"kordoc-{KORDOC_VERSION}",
                                                         "node_modules", "kordoc", "dist", "cli.js")
     if os.path.exists(cli) and shutil.which("node"):
-        import kordoc_patch   # 고정판 render 덧댐. 무엇을 왜 고치는지는 그 파일 머리에
+        import kordoc_patch
         kordoc_patch.apply(os.path.dirname(cli))
         return ["node", cli]
     npx = shutil.which("npx")
@@ -687,13 +634,11 @@ def kordoc_argv():
 
 def run_kordoc(args, capture=False):
     import subprocess
-    # 창 없이(0x08000000)는 출력을 받을 때만: 안 받는데 창 없이 띄우면 자식이 콘솔을 잃어 출력이 사라진다
     return subprocess.run(kordoc_argv() + list(args), capture_output=capture,
                           creationflags=0x08000000 if os.name == "nt" and capture else 0)
 
 
 def read_kordoc(path, fmt="markdown"):
-    """kordoc으로 읽은 Markdown(또는 chunks JSON)을 블록 하나("md")로."""
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         out = os.path.join(td, "out.md")
@@ -704,10 +649,8 @@ def read_kordoc(path, fmt="markdown"):
     return [("md", text)], {"형식": f"kordoc {KORDOC_VERSION} ({os.path.splitext(path)[1].lower() or '?'})"}
 
 
-# ───────────────────────── Markdown → HTML (쓰기용) ─────────────────────────
 def md_to_html(md):
     out, i, lines = [], 0, md.replace("\r\n", "\n").split("\n")
-    # quote=False: 한컴 HTML 가져오기는 &quot;를 '&'로 넣는다("취업상담" → &취업상담& — 2026-10-21 실측). 글 속 따옴표는 그대로 둔다
     inline = lambda s: re.sub(r"\*(.+?)\*", r"<i>\1</i>", re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html.escape(s, quote=False)))
     while i < len(lines):
         line = lines[i]
@@ -740,7 +683,6 @@ def md_to_html(md):
     return "<html><head><meta charset='utf-8'></head><body>\n" + "\n".join(out) + "\n</body></html>"
 
 
-# ───────────────────────── 명령 ─────────────────────────
 def same_file(a, b):
     return os.path.abspath(a).lower() == os.path.abspath(b).lower()
 
@@ -880,13 +822,11 @@ def cmd_import_json(a):
 
 
 def cmd_write(a):
-    """Markdown·글은 언제나 보고서·논문 모양(md_write)으로 쓴다. 한컴 HTML 가져오기(바탕 글꼴·맨 표)는 HTML을 넣거나
-    --engine com을 줄 때만(2026-10-21: 한컴이 있으면 기본으로 이 길을 타 날것 같은 문서가 나갔다). 쓴 뒤 검수한다."""
     src = open(a.file, encoding="utf-8").read()
     ext = os.path.splitext(a.file)[1].lower()
     t = time.time()
     if ext in (".md", ".markdown", ".txt") and getattr(a, "engine", "auto") != "com":
-        import md_write                          # Markdown → HWPX(→ HWP), 한컴 없이
+        import md_write
         to_hwp = a.output.lower().endswith(".hwp")
         polish = hancom_installed() and not getattr(a, "no_polish", False)
         target = a.output + ".tmp.hwpx" if (to_hwp or polish) else a.output
@@ -894,9 +834,12 @@ def cmd_write(a):
                                     getattr(a, "style", "report")):
             if "실패" in line:
                 print(line, file=sys.stderr)
-        if polish:                               # 한컴(숨긴 데스크톱)으로 줄 배치를 짜고 낱말 잘림·벌어진 줄을 다듬는다
+        if polish:
             polish_layout(target, a.output)
             os.remove(target)
+            if not to_hwp and getattr(a, "style", "report") == "report" and not getattr(a, "no_check", False):
+                fix_lonely_titles(a.output)
+                pull_back_tail(a, src)
         elif to_hwp:
             hwpx_to_hwp_direct(target, a.output)
             os.remove(target)
@@ -915,8 +858,53 @@ def cmd_write(a):
     run_qa(a, strict=True)
 
 
+def short_tails(path):
+    import hwp_qa
+    rep = hwp_qa.inspect(path, None, strict=True)
+    n = 0
+    for p in rep["문제"]:
+        m = re.search(r"쪽 아래 (\d+)%가 빔", p.get("내용", "")) if p.get("종류") == "쪽 아래 빈 곳" else None
+        if m and int(m.group(1)) >= 80:
+            n += 1
+    return n, rep.get("쪽수") or rep.get("pages") or 0
+
+
+def pull_back_tail(a, src):
+    import md_write
+    before, _ = short_tails(a.output)
+    if not before:
+        return
+    tmp, alt = a.output + ".tight.tmp.hwpx", a.output + ".tight.hwpx"
+    for line in md_write.write(src, tmp, getattr(a, "header", None), os.path.dirname(os.path.abspath(a.file)), "report", tight=True):
+        pass
+    polish_layout(tmp, alt)
+    os.remove(tmp)
+    fix_lonely_titles(alt)
+    after, _ = short_tails(alt)
+    if after < before:
+        os.replace(alt, a.output)
+        print(f"몇 줄만 넘어간 쪽 {before - after}곳: 줄 간격을 조금 줄여 앞 쪽에 넣음", file=sys.stderr)
+    else:
+        os.remove(alt)
+
+
+def fix_lonely_titles(path, rounds=2):
+    import hwp_qa
+    import hwp_qa_layout
+    for _ in range(rounds):
+        rep = hwp_qa.inspect(path, None, strict=True)
+        nums = sorted({p["표"] for p in rep["문제"] if p.get("종류") == "쪽 끝 표 제목" and p.get("표")})
+        if not nums:
+            return
+        tmp = path + ".fix.hwpx"
+        if not hwp_qa_layout.break_before_titles(path, tmp, nums):
+            return
+        polish_layout(tmp, path)
+        os.remove(tmp)
+        print(f"쪽 끝 표 제목 {len(nums)}곳: 그 표를 통째로 옮기는 표로 바꾸고 다시 배치함", file=sys.stderr)
+
+
 def run_qa(a, strict):
-    """저장한 문서를 검수해 알리고, 오류가 있으면 종료 코드 3(파일은 남긴다). --no-check면 건너뛴다."""
     if getattr(a, "no_check", False) or not a.output.lower().endswith((".hwp", ".hwpx")):
         return
     import hwp_qa
@@ -931,8 +919,6 @@ def run_qa(a, strict):
 
 
 def loose_lines(d):
-    """양쪽 정렬·어절 줄 나눔 문단에서 띄어쓰기가 벌어진 줄 수 → {문단 번호: 줄 수}.
-    줄마다 (글자 폭 합 / 줄 폭)을 재서, 같은 문단에서 가장 꽉 찬 줄의 90%에 못 미치면 벌어진 줄로 본다(마지막 줄 제외)."""
     import hwp_typeset as ts
     import hwpx_direct as X
     just = {pr.get("id") for pr in d.header.iter(X.HH + "paraPr")
@@ -952,15 +938,13 @@ def loose_lines(d):
 
 
 def lonely_headers(d):
-    """쪽을 넘는(자리 차지) 표 가운데, 표를 담은 문단의 쪽 안 위치 + 머리 줄 + 첫 줄 묶음(첫 칸 세로 합침만큼) 높이가
-    본문 높이를 넘는 표는 그 문단에 쪽 나눔을 건다. 고친 표 수를 돌려준다."""
     import hwp_typeset as ts
     import hwpx_direct as X
     pr = d.secprs()[0].find(X.HP + "pagePr")
     m = pr.find(X.HP + "margin")
     body_h = int(pr.get("height")) - sum(int(m.get(k)) for k in ("top", "bottom", "header", "footer"))
 
-    def cell_h(tc):                      # 칸 높이 = 칸 안 마지막 줄 끝 + 칸 위아래 여백(저장된 cellSz 높이는 최솟값일 수 있다)
+    def cell_h(tc):
         end = 0
         for q in tc.iter(X.HP + "p"):
             for ln in ts.lines_of(q):
@@ -989,13 +973,10 @@ def lonely_headers(d):
 
 
 def polish_layout(src, out):
-    """한컴(숨긴 데스크톱)으로 줄 배치를 잰 뒤, 줄 끝에서 낱말이 잘린 문단만 문단 전체의 자간·장평을 조금씩 줄여
-    낱말이 한 줄에 들어가게 한다. 잘림이 없는 문단은 건드리지 않는다. out은 .hwp·.hwpx 모두."""
     import tempfile
     import hwp_typeset as ts
     import hwpx_direct as X
     from hwp_com import Session
-    # 단계: (자간 더하기 %, 장평 %) — 본문은 4단계(자간 -5·장평 97)까지, 표 칸은 끝까지
     steps = [(0, 100), (-2, 100), (-4, 100), (-5, 98), (-5, 96), (-6, 94), (-6, 92)]
     body_max = 4
     work = tempfile.mkdtemp(prefix="hwppolish_")
@@ -1018,7 +999,7 @@ def polish_layout(src, out):
                     bumped = True
             if not bumped:
                 break
-            d = X.Hwpx(base)                     # 매 바퀴 원본에 다시 입힌다(겹쳐 줄지 않게)
+            d = X.Hwpx(base)
             paras = d.all_paras()
             for i, lv in level.items():
                 sp, ratio = steps[lv]
@@ -1029,8 +1010,6 @@ def polish_layout(src, out):
             d.save(tmp)
             ts.relayout(hwp, tmp, cur)
             cur_src = cur
-        # 띄어쓰기가 벌어진 줄(양쪽 정렬에서 다음 어절이 안 들어가 빈칸이 늘어난 줄): 그 문단 자간을 조금씩 줄여
-        # 벌어진 줄이 가장 적은 값을 고른다. 낱말 잘림을 맞춘 문단은 건드리지 않는다.
         loose_base = os.path.join(work, "loose_base.hwpx")
         shutil.copy(cur_src, loose_base)
         d = X.Hwpx(loose_base)
@@ -1068,7 +1047,6 @@ def polish_layout(src, out):
             d.save(tmp)
             cur_src = os.path.join(work, "loose_laid.hwpx")
             ts.relayout(hwp, tmp, cur_src)
-        # 쪽 끝에 표 머리 줄만 남는 표(머리 줄 + 첫 줄 묶음이 남은 자리에 안 들어감)는 다음 쪽에서 시작한다
         d = X.Hwpx(cur_src)
         moved = lonely_headers(d)
         if moved:
@@ -1087,7 +1065,6 @@ def polish_layout(src, out):
 
 
 def hwpx_to_hwp_direct(src, out):
-    """한컴 없이 HWPX → HWP(우리 변환기 hwpx2hwp). 옮기지 못한 요소는 경고로 알린다."""
     import hwpx2hwp
     for w in hwpx2hwp.convert(src, out):
         print("변환 경고:", w, file=sys.stderr)
@@ -1110,8 +1087,7 @@ def cmd_convert(a):
             print("변환 경고:", w, file=sys.stderr)
         print(f"직접 경로(hwp5_to_hwpx) · 저장: {a.output}", file=sys.stderr)
         return
-    if ext in (".html", ".htm") and a.engine != "com":   # HTML은 한컴이 있어도 직접 경로가 기본, 한컴 HTML+는 --engine com
-        # 쪽 그대로 그리기 = kordoc render(한컴 저장본은 줄 배치 그대로, 없으면 kordoc이 조판). 늘 한 파일(SVG 쪽)
+    if ext in (".html", ".htm") and a.engine != "com":
         p = run_kordoc(["render", a.file, "--format", "html", "-o", a.output], capture=True)
         if p.returncode or not os.path.exists(a.output):
             sys.exit("kordoc render 실패: " + (p.stderr or b"").decode("utf-8", "replace").strip()[-300:])
@@ -1127,7 +1103,6 @@ def cmd_convert(a):
         print(f"쪽수 {hwp.PageCount}, 저장: {a.output}", file=sys.stderr)
 
 
-# ───────────────────────── 고치기(ops) · 검증 ─────────────────────────
 def load_ops(a):
     ops = []
     if a.ops:
@@ -1146,8 +1121,6 @@ def is_ole(path):
 
 
 def layout_mode(a):
-    """직접 경로로 쓴 파일의 줄 배치: hancom = 한컴(숨긴 데스크톱)으로 한 번 열어 저장해 줄 배치를 써 둔다(기본, 한컴이 있을 때),
-    none = 줄 배치 없이 둔다(한컴 데스크톱은 열 때 다시 짬. 한컴 뷰어·웹 한글·모바일은 미확인 — 2026-10-16)."""
     m = getattr(a, "layout", "auto")
     if m == "auto":
         return "hancom" if hancom_installed() else "none"
@@ -1155,22 +1128,20 @@ def layout_mode(a):
 
 
 def relayout_in_place(path):
-    """한컴으로 열어 같은 형식으로 다시 저장(줄 배치가 채워짐)."""
-    import hwp_check  # noqa: F401  (Session 경로 준비)
+    import hwp_check
     from hwp_com import Session
     fmt = "HWP" if path.lower().endswith(".hwp") else "HWPX"
     tmp = path + ".relayout" + os.path.splitext(path)[1]
     with Session() as hwp:
         if not hwp.Open(os.path.abspath(path), "", "forceopen:true;versionwarning:false"):
             raise RuntimeError("한컴이 결과 파일을 열지 못함: " + path)
-        _ = hwp.PageCount                     # 쪽수를 물어야 한컴이 배치를 끝낸다(안 물으면 줄 배치 없이 저장됨)
+        _ = hwp.PageCount
         hwp.SaveAs(os.path.abspath(tmp), fmt, "")
         hwp.Clear(1)
     os.replace(tmp, path)
 
 
 def edit_engine(a, ops):
-    """auto: 한글 없이 되는 일은 직접 경로로. 한컴은 HWP가 끼거나(바꾸기·누름틀만이면 HWP도 직접) action 명령일 때만."""
     if a.engine != "auto":
         return a.engine
     if not hancom_installed():
@@ -1181,7 +1152,7 @@ def edit_engine(a, ops):
     if any(o.get("op") == "action" for o in ops):
         return "com"
     if any(o.get("op") == "image" and (o.get("over") or o.get("float")) for o in ops):
-        return "direct"                          # 글 앞 띄우기·글자 위 겹치기는 직접 경로만 안다(HWP도 변환해 고친다)
+        return "direct"
     if not src_hwp and not out_hwp:
         return "direct"
     if src_hwp and out_hwp and all(o.get("op") in ("replace", "fill") and not o.get("scope") for o in ops):
@@ -1215,7 +1186,7 @@ def cmd_edit(a):
             com_save(hwp, a.output)
             print(f"한컴 경로 · 쪽수 {pages} → {hwp.PageCount} · {time.time() - t:.1f}초 · 저장: {a.output}", file=sys.stderr)
     elif not new and a.output.lower().endswith(".hwp") and is_ole(a.file) and             all(o.get("op") in ("replace", "fill") and not o.get("scope") for o in ops):
-        import hwp5_direct      # 한컴 없이 HWP → HWP, 글자 바꾸기·누름틀 채우기만: 원본 레코드를 그대로 두고 글만 바꾼다
+        import hwp5_direct
         for line in hwp5_direct.edit(a.file, a.output, ops):
             print(line, file=sys.stderr)
         print(f"HWP 직접 쓰기 · {time.time() - t:.1f}초 · 저장: {a.output}", file=sys.stderr)
@@ -1225,7 +1196,7 @@ def cmd_edit(a):
         target = a.output + ".tmp.hwpx" if to_hwp else a.output
         for line in hwpx_direct.edit(None if new else a.file, target, ops, keep_going=a.keep_going):
             print(line, file=sys.stderr)
-        if to_hwp:                               # HWPX로 고친 뒤 우리 변환기로 HWP(한컴 없이). 원본이 HWP면 hwp5_to_hwpx → 고치기 → hwpx2hwp
+        if to_hwp:
             hwpx_to_hwp_direct(target, a.output)
             os.remove(target)
         print(f"직접 경로 · {time.time() - t:.1f}초 · 저장: {a.output}", file=sys.stderr)
@@ -1237,7 +1208,7 @@ def cmd_edit(a):
             print("줄 배치: 없음 — 한컴 데스크톱은 열 때 다시 짠다. 한컴 뷰어·웹 한글·모바일은 확인 안 됨", file=sys.stderr)
     if a.check:
         check_report(None if new else a.file, a.output, a.check)
-    run_qa(a, strict=new)                        # 새 문서는 서식까지, 고친 문서는 빈 쪽·남은 기호·넘친 글을 본다
+    run_qa(a, strict=new)
 
 
 def check_report(src, out, folder):
@@ -1258,7 +1229,7 @@ def check_report(src, out, folder):
 
 
 def cmd_render(a):
-    if a.engine == "kordoc" or (a.engine == "auto" and not hancom_installed()):   # 한컴 없이: kordoc 조판(PNG)
+    if a.engine == "kordoc" or (a.engine == "auto" and not hancom_installed()):
         os.makedirs(a.output, exist_ok=True)
         sys.exit(run_kordoc(["render", a.file, "--format", "png", "-d", a.output] + (["--pages", a.pages] if a.pages else [])).returncode)
     import hwp_check
@@ -1277,8 +1248,6 @@ def cmd_diff(a):
 
 
 def cmd_kordoc_pass(a):
-    """lint(공문서 표기·공공언어 검수) · redact(개인정보 서식 보존 마스킹) ·
-    kordoc(그 밖의 kordoc 명령 그대로: generate·patch·seal·tables·crop·profile·levels·validate …). 종료 코드도 kordoc 것."""
     args = ([] if a.cmd == "kordoc" else [a.cmd]) + a.args
     sys.exit(run_kordoc(args).returncode)
 
@@ -1297,7 +1266,6 @@ def cmd_check(a):
 
 
 def cmd_outline(a):
-    """본문 문단 번호(0부터)와 표 번호(1부터, 문서 순서·칸 안 표 포함). edit의 para·table 번호와 같다."""
     import hwpx_direct
     print(json.dumps(hwpx_direct.outline(a.file), ensure_ascii=False, indent=1))
 
@@ -1320,17 +1288,16 @@ def cmd_actions(a):
 
 
 def may_use_hancom(a):
-    """이 명령이 한컴(COM)을 띄울 수 있으면 True. 한컴이 없거나 직접 경로로 끝나는 명령은 False."""
     if a.cmd in ("actions", "outline", "diff", "lint", "redact", "kordoc") or not hancom_installed():
         return False
     if a.cmd == "render" and a.engine == "kordoc":
         return False
     if a.cmd == "read":
         return a.engine == "com"
-    if a.cmd == "write":                # 줄 배치 다듬기·검수 쪽 그림은 한컴을 쓴다
+    if a.cmd == "write":
         return not (a.no_polish and a.no_check) or a.engine == "com" or \
             not a.file.lower().endswith((".md", ".markdown", ".txt"))
-    if a.cmd == "edit":                 # 직접 경로라도 줄 배치(--layout auto|hancom)·검수는 한컴을 쓴다
+    if a.cmd == "edit":
         return bool(a.check) or not a.no_check or edit_engine(a, load_ops(a)) == "com" or layout_mode(a) == "hancom"
     if getattr(a, "engine", "auto") == "direct" and not getattr(a, "check", None):
         return False
@@ -1339,15 +1306,49 @@ def may_use_hancom(a):
     return True
 
 
+def cmd_form_map(a):
+    import hwp_formmap
+    spots = hwp_formmap.scan(a.file)
+    text = json.dumps({"spots": spots, "skeleton": hwp_formmap.skeleton(spots)}, ensure_ascii=False, indent=1)
+    if a.output:
+        with open(a.output, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"저장: {a.output}", file=sys.stderr)
+    print(text)
+
+
+def cmd_form_fill(a):
+    import hwp_formmap
+    guard_out(a.file, a.output)
+    raw = a.data.strip()
+    data = json.loads(raw) if raw.startswith("{") else json.load(open(a.data, encoding="utf-8"))
+    ops, problems, report = hwp_formmap.plan(hwp_formmap.scan(a.file), data)
+    for line in report:
+        print(line, file=sys.stderr)
+    if problems:
+        for line in problems:
+            print("문제: " + line, file=sys.stderr)
+        sys.exit("저장하지 않았습니다. 위 문제를 고치세요(form-map으로 자리 이름을 다시 보세요).")
+    if a.dry_run:
+        print(json.dumps(ops, ensure_ascii=False, indent=1))
+        return
+    import tempfile
+    fd, ops_path = tempfile.mkstemp(prefix="formfill_", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(ops, f, ensure_ascii=False)
+    cmd_edit(argparse.Namespace(file=a.file, output=a.output, ops=ops_path, op=None, engine=a.engine, keep_going=a.keep_going,
+                                check=a.check, no_check=a.no_check, layout=a.layout))
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
-    if len(sys.argv) > 1 and sys.argv[1] == "exam":       # 시험지 만들기·점검·고치기·비교(hwp_exam.py) — 한컴 줄 배치를 쓰므로 숨긴 데스크톱에서
+    if len(sys.argv) > 1 and sys.argv[1] == "exam":
         if hancom_installed():
             import hwp_hidden
             hwp_hidden.reexec_hidden()
         import hwp_exam
         sys.exit(hwp_exam.main(sys.argv[2:]))
-    if len(sys.argv) > 1 and sys.argv[1] in ("lint", "redact", "kordoc"):   # kordoc에 인자를 그대로(argparse를 거치지 않게)
+    if len(sys.argv) > 1 and sys.argv[1] in ("lint", "redact", "kordoc"):
         cmd_kordoc_pass(argparse.Namespace(cmd=sys.argv[1], args=sys.argv[2:]))
     ap = argparse.ArgumentParser(description="HWP·HWPX 읽기·쓰기·고치기·변환")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1360,6 +1361,13 @@ def main():
     p = sub.add_parser("fields"); p.add_argument("file")
     p = sub.add_parser("fill"); p.add_argument("file"); p.add_argument("--field", action="append", required=True)
     p.add_argument("-o", "--output", required=True)
+    p = sub.add_parser("form-map", help="받은 양식의 채울 자리(라벨 셀·반복 줄 표·합계 줄·{{자리표시}}·누름틀)를 JSON으로"); p.add_argument("file")
+    p.add_argument("-o", "--output"); p.add_argument("--engine", choices=["direct", "auto"], default="direct")
+    p = sub.add_parser("form-fill", help="라벨·머리 이름으로 양식 채우기(form-map의 뼈대 JSON을 채워 --data로)"); p.add_argument("file")
+    p.add_argument("--data", required=True, help="JSON 파일 경로 또는 JSON 글"); p.add_argument("-o", "--output", required=True)
+    p.add_argument("--engine", choices=["auto", "com", "direct"], default="direct"); p.add_argument("--dry-run", action="store_true", help="ops만 보이고 저장하지 않음")
+    p.add_argument("--keep-going", action="store_true"); p.add_argument("--check", metavar="폴더"); p.add_argument("--no-check", action="store_true")
+    p.add_argument("--layout", choices=["auto", "hancom", "none"], default="none")
     p = sub.add_parser("export-json"); p.add_argument("file"); p.add_argument("-o", "--output")
     p = sub.add_parser("import-json"); p.add_argument("file"); p.add_argument("-o", "--output", required=True)
     p = sub.add_parser("write"); p.add_argument("file"); p.add_argument("-o", "--output", required=True)
@@ -1403,12 +1411,12 @@ def main():
         return
     if may_use_hancom(a):
         import hwp_hidden
-        hwp_hidden.reexec_hidden()      # 한컴을 쓰는 명령은 숨긴 데스크톱에서(한글 창이 사람 화면에 뜨지 않게)
+        hwp_hidden.reexec_hidden()
     {"read": cmd_read, "info": cmd_info, "replace": cmd_replace, "fields": cmd_fields, "fill": cmd_fill,
      "export-json": cmd_export_json, "import-json": cmd_import_json, "write": cmd_write, "convert": cmd_convert,
      "edit": cmd_edit, "render": cmd_render, "compare": cmd_compare, "check": cmd_check, "outline": cmd_outline,
      "actions": cmd_actions, "diff": cmd_diff, "lint": cmd_kordoc_pass, "redact": cmd_kordoc_pass,
-     "kordoc": cmd_kordoc_pass}[a.cmd](a)
+     "kordoc": cmd_kordoc_pass, "form-map": cmd_form_map, "form-fill": cmd_form_fill}[a.cmd](a)
 
 
 if __name__ == "__main__":

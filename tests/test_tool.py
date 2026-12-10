@@ -1,9 +1,3 @@
-"""hwp-tool tests that run without Hancom Office (Windows, Linux, macOS).
-
-    python -m unittest discover -s tests -v
-
-HWP writing (HWPX -> HWP) uses Windows structured storage, so those tests run only on Windows with pywin32.
-"""
 import json
 import os
 import subprocess
@@ -19,13 +13,13 @@ TOOL = os.path.join(SCRIPTS, "hwp_tool.py")
 FIX = os.path.join(HERE, "fixtures")
 sys.path.insert(0, SCRIPTS)
 
-import hwp5_records as R  # noqa: E402
-import hwp5_to_hwpx  # noqa: E402
-import hwpx_direct as X  # noqa: E402
-from hwp5_direct import Hwp5, read_records  # noqa: E402
+import hwp5_records as R
+import hwp5_to_hwpx
+import hwpx_direct as X
+from hwp5_direct import Hwp5, read_records
 
 try:
-    import pythoncom  # noqa: F401
+    import pythoncom
     HWP_WRITE = True
 except ImportError:
     HWP_WRITE = False
@@ -44,7 +38,6 @@ def texts(hwpx):
 
 
 class DirectHwpx(unittest.TestCase):
-    """HWPX: new documents and edits as XML, no Hancom."""
 
     @classmethod
     def setUpClass(cls):
@@ -74,7 +67,6 @@ class DirectHwpx(unittest.TestCase):
 
     def test_read_markdown_keeps_table(self):
         md = cli("read", os.path.join(FIX, "sample.hwpx"))
-        # the sample table merges its last row ("합계" + colspan 2), so it is written as an HTML table (0.1.2)
         self.assertIn("<td>항목</td><td>값</td><td>비고</td>", md)
         self.assertIn('<td>합계</td><td colspan="2">8</td>', md)
         self.assertIn("표 아래 문단입니다.", md)
@@ -110,7 +102,6 @@ class DirectHwpx(unittest.TestCase):
 
 
 class HwpRead(unittest.TestCase):
-    """HWP 5 binary: reading, record codec, HWP -> HWPX, no Hancom."""
 
     hwp = os.path.join(FIX, "sample.hwp")
 
@@ -158,7 +149,6 @@ class HwpWrite(unittest.TestCase):
 
 
 class Exam(unittest.TestCase):
-    """exam build without typesetting: fill the example template (pure XML)."""
 
     def test_assemble(self):
         import hwp_exam
@@ -180,7 +170,6 @@ class Exam(unittest.TestCase):
 
 class BrokenText(unittest.TestCase):
     def test_lone_surrogate_and_control_char(self):
-        # a damaged style name can hold half of a UTF-16 pair or characters XML does not allow
         s = hwp5_to_hwpx.fix_surrogates("a\udba0b\x01c\ud83d\ude00")
         self.assertEqual(s, "a\ufffdb\ufffdc\U0001f600")
         s.encode("utf-8")

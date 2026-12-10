@@ -1,21 +1,13 @@
-"""HWP 5 직접 쓰기 — 한컴 없이 HWP 파일 안 글을 바꾼다. 범위: 글자 바꾸기(replace)·누름틀 채우기(fill)까지.
-
-방법: 복합 문서(CFB)를 olefile로 읽고, BodyText/Section* 레코드에서 문단 글(PARA_TEXT)을 고친 뒤
-문단 머리(PARA_HEADER)의 글자 수, 글자 모양 위치(PARA_CHAR_SHAPE), 줄 배치 위치(PARA_LINE_SEG), 범위 태그(PARA_RANGE_TAG)를
-같은 만큼 옮긴다. 저장은 윈도 구조화 저장소(pythoncom.StgCreateDocfile)로 새 파일에. 미리보기 글(PrvText)에도 같은 바꾸기.
-새로 쓰기·표·서식 바꾸기·줄 다시 짜기는 하지 않는다(한계 — 한컴 경로나 HWPX 직접 경로를 쓴다).
-"""
 import os
 import re
 import struct
 import zlib
 
 PARA_HEADER, PARA_TEXT, PARA_CHAR_SHAPE, PARA_LINE_SEG, PARA_RANGE_TAG, CTRL_HEADER, CTRL_DATA = 66, 67, 68, 69, 70, 71, 87
-EXT = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}   # 8글자(16바이트) 차지하는 제어
+EXT = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
 OBJ = "￼"
 
 
-# ───────── 레코드 ─────────
 def read_records(buf):
     out, i = [], 0
     while i + 4 <= len(buf):
@@ -42,9 +34,7 @@ def write_records(recs):
     return bytes(out)
 
 
-# ───────── 문단 글 ─────────
 def units(data):
-    """PARA_TEXT → 단위 목록 [(시작 WCHAR 위치, 길이 WCHAR, 코드, 원래 바이트)]."""
     out, i = [], 0
     while i + 1 < len(data):
         c, = struct.unpack_from("<H", data, i)
@@ -58,7 +48,6 @@ def units(data):
 
 
 def visible(us):
-    """찾기용 글: 글자는 그대로, 제어는 OBJ(탭 9는 '\t', 줄바꿈 10은 '\n'). 각 글자의 단위 번호도 돌려준다."""
     s, idx = [], []
     for k, (_, n, c, _) in enumerate(us):
         if c >= 32:
@@ -76,7 +65,6 @@ def visible(us):
 
 
 class Para:
-    """문단 머리 레코드 번호와 딸린 레코드(글·글자 모양·줄 배치·범위 태그)."""
 
     def __init__(self, recs, hi):
         self.recs, self.hi = recs, hi
@@ -88,7 +76,6 @@ class Para:
             j += 1
 
     def splice(self, start, end, new_text):
-        """WCHAR 위치 [start, end)를 new_text로 바꾸고 딸린 위치들을 옮긴다."""
         recs = self.recs
         data = recs[self.ti][2]
         enc = new_text.encode("utf-16le")
@@ -104,7 +91,7 @@ class Para:
             if p > start:
                 return start + len(enc) // 2 if p > start + len(enc) // 2 else p
             return p
-        if self.ci is not None:          # (위치 UINT32, 글자 모양 UINT32) 쌍
+        if self.ci is not None:
             d = recs[self.ci][2]
             pairs = [struct.unpack_from("<II", d, o) for o in range(0, len(d) - 7, 8)]
             fixed, seen = [], set()
@@ -116,12 +103,12 @@ class Para:
                 seen.add(np_)
                 fixed.append((np_, sid))
             recs[self.ci][2] = bytearray(b"".join(struct.pack("<II", p, s) for p, s in fixed))
-        if self.li is not None:          # 36바이트 항목, 첫 UINT32 = 글 시작 위치
+        if self.li is not None:
             d = recs[self.li][2]
             for o in range(0, len(d) - 35, 36):
                 p, = struct.unpack_from("<I", d, o)
                 struct.pack_into("<I", d, o, shift(p))
-        if self.ri is not None:          # 12바이트 항목: 시작, 끝, 태그
+        if self.ri is not None:
             d = recs[self.ri][2]
             for o in range(0, len(d) - 11, 12):
                 a, b = struct.unpack_from("<II", d, o)
@@ -133,9 +120,7 @@ def paras(recs):
     return [Para(recs, i) for i, r in enumerate(recs) if r[0] == PARA_HEADER]
 
 
-# ───────── 누름틀 ─────────
 def field_name(ctrl_data):
-    """CTRL_DATA(파라미터셋) 끝의 (UINT16 길이, WCHAR×길이) = 누름틀 이름."""
     d = bytes(ctrl_data)
     for o in range(4, len(d) - 1, 2):
         n, = struct.unpack_from("<H", d, o)
@@ -148,11 +133,10 @@ def field_name(ctrl_data):
 
 
 def fields_in(recs, p):
-    """문단 p 안의 누름틀 [(이름, 시작 제어 뒤 WCHAR 위치, 끝 제어 WCHAR 위치)]."""
     if p.ti is None:
         return []
     lv = recs[p.hi][1]
-    heads = []          # 이 문단의 컨트롤 머리(레벨 lv+1) 순서대로 (id, 이름)
+    heads = []
     j = p.hi + 1
     while j < len(recs) and recs[j][1] > lv:
         if recs[j][1] == lv + 1 and recs[j][0] == CTRL_HEADER:
@@ -166,7 +150,7 @@ def fields_in(recs, p):
     for pos, n, c, raw in units(recs[p.ti][2]):
         if n != 8:
             continue
-        if c == 4:                       # 누름틀 끝은 컨트롤 머리가 없다
+        if c == 4:
             if stack:
                 name, s = stack.pop()
                 out.append((name, s, pos))
@@ -178,7 +162,6 @@ def fields_in(recs, p):
     return out
 
 
-# ───────── 파일 ─────────
 class Hwp5:
     def __init__(self, path):
         import olefile
@@ -268,7 +251,7 @@ class Hwp5:
             for f, r in self.prv_subs:
                 t = t.replace(f, r)
             streams["PrvText"] = t.encode("utf-16le")
-        mode = 0x1000 | 0x2 | 0x10        # STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE
+        mode = 0x1000 | 0x2 | 0x10
         root = pythoncom.StgCreateDocfile(os.path.abspath(out), mode, 0)
         if self.root_clsid and self.root_clsid.strip("0-{}"):
             root.SetClass(pywintypes.IID("{" + self.root_clsid.strip("{}") + "}"))
@@ -295,7 +278,6 @@ class Hwp5:
 
 
 def edit(src, out, ops):
-    """HWP를 한컴 없이 고친다(replace·fill만). 진행 줄을 yield."""
     d = Hwp5(src)
     for i, o in enumerate(ops, 1):
         if o["op"] == "replace":

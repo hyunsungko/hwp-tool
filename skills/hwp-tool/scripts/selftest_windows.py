@@ -1,7 +1,3 @@
-"""회귀 시험: 한컴을 쓰는 명령을 사람 화면(기본 데스크톱)에서 불러도 한글 창이 보이지 않고 포커스도 옮겨 가지 않는지 확인한다.
-사용: python selftest_windows.py <시험용 .hwp(공개 문서)> [출력 폴더]
-통과 기준: 사람 화면의 한컴 창 0(숨은 창·트레이·대화상자 포함), 한컴·이 도구로 간 전경 창·키보드 포커스 0,
-끝난 뒤 새로 남은 Hwp.exe 0, 명령 모두 종료 코드 0."""
 import json
 import os
 import subprocess
@@ -11,8 +7,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hwp_hidden  # noqa: E402
-from hwp_com import _hwp_pids  # noqa: E402
+import hwp_hidden
+from hwp_com import _hwp_pids
 
 NO_WINDOW = 0x08000000
 
@@ -27,7 +23,7 @@ def main():
                {"op": "header", "text": "시험 머리말", "align": "right"},
                {"op": "page_number", "pos": "bottom-center"}], open(ops, "w", encoding="utf-8"), ensure_ascii=False)
     new_ops = os.path.join(out, "new_ops.json")
-    json.dump([{"op": "p", "text": "새 문서 시험", "size": 14, "bold": True, "font": "맑은 고딕"},   # 글꼴 없으면 검수가 막는다(바탕)
+    json.dump([{"op": "p", "text": "새 문서 시험", "size": 14, "bold": True, "font": "맑은 고딕"},
                {"op": "table.create", "data": [["가", "나"], ["1", "2"]], "header": True, "font": "맑은 고딕"}],
               open(new_ops, "w", encoding="utf-8"), ensure_ascii=False)
     tool = os.path.join(HERE, "hwp_tool.py")
@@ -51,7 +47,6 @@ def main():
     time.sleep(1)
     left = _hwp_pids() - before
     res = w.result()
-    # 사람이 시험 중에 다른 창을 눌러 생긴 바뀜('그 밖')은 실패로 치지 않는다. 한컴·이 도구로 간 전경·포커스는 0이어야 한다.
     ok = (res["보이는 한컴 창(최대)"] == 0 and res["사람 화면의 한컴 창(숨은 창 포함, 최대)"] == 0
           and res["한컴·도구로 간 전경"] == 0 and res["한컴·도구로 간 포커스"] == 0
           and not left and all(x["종료 코드"] == 0 for x in rows))

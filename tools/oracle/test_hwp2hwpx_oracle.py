@@ -1,6 +1,3 @@
-"""HWP → HWPX 변환기 정답지 대조: 우리 HWPX와 한컴이 같은 HWP를 HWPX로 저장한 것(정답지)을 요소·속성으로 견준다.
-python test_hwp2hwpx_oracle.py <정답지 폴더> <HWP들…> [--out 폴더]
-정답지 이름 = <HWP가 있던 폴더 이름>_<파일 이름>.hwpx. 결과: 요소별 빠짐·더함, (요소, 속성)별 다른 값 건수와 예."""
 import collections
 import difflib
 import os
@@ -12,14 +9,13 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, os.pardir, os.pardir, "skills", "hwp-tool", "scripts"))
-from lxml import etree  # noqa: E402
-import hwp5_to_hwpx as hwp2hwpx  # noqa: E402  (모듈 이름: vendor/hwp2hwpx와 겹치지 않게)
+from lxml import etree
+import hwp5_to_hwpx as hwp2hwpx
 
 SKIP_ATTR = {("hp:p", "id"), ("hh:head", "version")}
 
 
 def flat(xml):
-    """XML → [(요소 이름, {속성}, 글)] 문서 순서. 이름공간은 접두어로."""
     root = etree.fromstring(xml)
     pre = {"head": "hh", "paragraph": "hp", "core": "hc", "section": "hs", "app": "ha"}
     out = []

@@ -1,10 +1,3 @@
-"""HWPX → HWP 5 변환(한글 프로그램 없이, 우리가 새로 짠 것 — 2026-10-16 5단계).
-OWPML(HWPX) 요소를 HWP 5 레코드 필드로 옮겨 hwp5_records 코덱으로 묶고 CFB 파일로 저장한다.
-- 줄 배치(PARA_LINE_SEG)는 HWPX의 linesegarray를 그대로 옮긴다. 없으면 비워 둔다(한컴이 열 때 다시 짬).
-- HWPX에 없는 값(글꼴 기본 이름·세리프 유형 등)은 쓰지 않는다. 뜻을 모르는 자리는 한컴이 쓰는 기본값으로 채운다.
-- 아직 옮기지 못하는 요소는 conv.warnings에 남긴다(조용히 버리지 않음).
-- 문단 여백·줄 간격은 hp:switch의 hp:default 값(HWP 단위의 두 배 값)을 쓴다 — HWP 레코드가 그 값을 담는다(blank 짝으로 확인).
-사용: python hwpx2hwp.py 입력.hwpx 출력.hwp"""
 import copy
 import os
 import re
@@ -15,24 +8,20 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from lxml import etree  # noqa: E402
-import hwp5_records as R  # noqa: E402
-from hwp5_direct import write_records  # noqa: E402
+from lxml import etree
+import hwp5_records as R
+from hwp5_direct import write_records
 
 NS = {"hh": "http://www.hancom.co.kr/hwpml/2011/head", "hp": "http://www.hancom.co.kr/hwpml/2011/paragraph",
       "hc": "http://www.hancom.co.kr/hwpml/2011/core", "hs": "http://www.hancom.co.kr/hwpml/2011/section",
       "ha": "http://www.hancom.co.kr/hwpml/2011/app", "opf": "http://www.idpf.org/2007/opf/"}
 HH, HP, HC = "{%s}" % NS["hh"], "{%s}" % NS["hp"], "{%s}" % NS["hc"]
 
-# ───────── 값 표 ─────────
 LANGS = ["HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"]
 LANG_ATTR = ["hangul", "latin", "hanja", "japanese", "other", "symbol", "user"]
-# 테두리선 종류(테두리/배경·각주 구분선·탭 채움): 0 = 없음. 값은 HWPX 값 하나씩 바꿔 한컴이 HWP로 저장하게 해서 찾음
-# (2026-10-16 probe): DOT 2·DASH 3(규격 표 25 글과 반대). DOUBLE_WAVE·THICK_3D 계열 이름은 한컴도 못 읽어 0으로 씀 → 우리 추정값.
 BORDER_TYPE = {"NONE": 0, "SOLID": 1, "DOT": 2, "DASH": 3, "DASH_DOT": 4, "DASH_DOT_DOT": 5, "LONG_DASH": 6,
                "CIRCLE": 7, "DOUBLE_SLIM": 8, "SLIM_THICK": 9, "THICK_SLIM": 10, "SLIM_THICK_SLIM": 11, "WAVE": 12,
                "DOUBLE_WAVE": 13, "THICK_3D": 14, "THICK_3D_REVERSE_LIGHTING": 15, "3D": 16, "3D_REVERSE_LIGHTING": 17}
-# 선 모양(밑줄·취소선): SOLID 0·DOT 1·DASH 2 …(probe). 한컴이 모르는 이름(NONE 포함)은 15
 LINE_SHAPE = {"SOLID": 0, "DOT": 1, "DASH": 2, "DASH_DOT": 3, "DASH_DOT_DOT": 4, "LONG_DASH": 5, "CIRCLE": 6,
               "DOUBLE_SLIM": 7, "SLIM_THICK": 8, "THICK_SLIM": 9, "SLIM_THICK_SLIM": 10, "WAVE": 11, "3D": 15}
 WIDTHS = ["0.1 mm", "0.12 mm", "0.15 mm", "0.2 mm", "0.25 mm", "0.3 mm", "0.4 mm", "0.5 mm", "0.6 mm", "0.7 mm",
@@ -49,11 +38,11 @@ NUMFMT.update({"SYMBOL": 0x80, "USER_CHAR": 0x81})
 ALIGN_H = {"JUSTIFY": 0, "LEFT": 1, "RIGHT": 2, "CENTER": 3, "DISTRIBUTE": 4, "DISTRIBUTE_SPACE": 5}
 ALIGN_V = {"BASELINE": 0, "TOP": 1, "CENTER": 2, "BOTTOM": 3}
 BREAK_LATIN = {"KEEP_WORD": 0, "HYPHENATION": 1, "BREAK_WORD": 2}
-BREAK_NONLATIN = {"BREAK_WORD": 0, "KEEP_WORD": 1}          # 이름이 뜻과 거꾸로(KEEP_WORD = 글자 단위)
+BREAK_NONLATIN = {"BREAK_WORD": 0, "KEEP_WORD": 1}
 HEADING = {"NONE": 0, "OUTLINE": 1, "NUMBER": 2, "BULLET": 3}
 LINE_SPACING = {"PERCENT": 0, "FIXED": 1, "BETWEEN_LINES": 2, "AT_LEAST": 3}
 LINE_WRAP = {"BREAK": 0, "SQUEEZE": 1, "KEEP": 2}
-TEXT_DIR = {"AUTO": 2, "RTL": 1, "LTR": 2}           # probe: AUTO도 2
+TEXT_DIR = {"AUTO": 2, "RTL": 1, "LTR": 2}
 TAB_TYPE = {"LEFT": 0, "RIGHT": 1, "CENTER": 2, "DECIMAL": 3}
 HEAD_ALIGN = {"LEFT": 0, "CENTER": 1, "RIGHT": 2}
 UNDERLINE = {"NONE": 0, "BOTTOM": 1, "CENTER": 2, "TOP": 3}
@@ -61,7 +50,7 @@ OUTLINE = {"NONE": 0, "SOLID": 1, "DOT": 2, "BOLD": 3, "DASH": 4, "DASH_DOT": 5,
 SHADOW = {"NONE": 0, "DROP": 1, "CONTINUOUS": 2}
 SYMMARK = {k: i for i, k in enumerate(["NONE", "DOT_ABOVE", "RING_ABOVE", "TILDE", "CARON", "SIDE", "COLON",
                                        "GRAVE_ACCENT", "ACUTE_ACCENT", "CIRCUMFLEX", "MACRON", "HOOK_ABOVE",
-                                       "DOT_BELOW"])}                     # probe: TILDE 3·CARON 4
+                                       "DOT_BELOW"])}
 SLASH = {"NONE": 0, "CENTER": 2, "CENTER_BELOW": 3, "CENTER_ABOVE": 6, "ALL": 7}
 HATCH = {"HORIZONTAL": 0, "VERTICAL": 1, "BACK_SLASH": 2, "SLASH": 3, "CROSS": 4, "CROSS_DIAGONAL": 5}
 GRAD = {"LINEAR": 1, "RADIAL": 2, "CONICAL": 3, "SQUARE": 4}
@@ -75,13 +64,12 @@ HORZ_REL = {"PAPER": 0, "PAGE": 1, "COLUMN": 2, "PARA": 3}
 POS_ALIGN = {"TOP": 0, "LEFT": 0, "CENTER": 1, "BOTTOM": 2, "RIGHT": 2, "INSIDE": 3, "OUTSIDE": 4}
 WIDTH_REL = {"PAPER": 0, "PAGE": 1, "COLUMN": 2, "PARA": 3, "ABSOLUTE": 4}
 HEIGHT_REL = {"PAPER": 0, "PAGE": 1, "ABSOLUTE": 2}
-# probe(표): TOP_AND_BOTTOM 1·BEHIND_TEXT 2·IN_FRONT_OF_TEXT 3, TIGHT·THROUGH는 한컴도 0으로 씀(규격 표 70의 순서와 다름)
 TEXT_WRAP = {"SQUARE": 0, "TIGHT": 0, "THROUGH": 0, "TOP_AND_BOTTOM": 1, "BEHIND_TEXT": 2, "IN_FRONT_OF_TEXT": 3}
 TEXT_FLOW = {"BOTH_SIDES": 0, "LEFT_ONLY": 1, "RIGHT_ONLY": 2, "LARGEST_ONLY": 3}
 NUMBERING_TYPE = {"NONE": 0, "PICTURE": 1, "TABLE": 2, "EQUATION": 3}
 LIST_DIR = {"HORIZONTAL": 0, "VERTICAL": 1, "VERTICALALL": 2}
 LIST_VALIGN = {"TOP": 0, "CENTER": 1, "BOTTOM": 2}
-TBL_BREAK = {"NONE": 0, "TABLE": 1, "CELL": 2}      # 한컴 HWPX→HWP: CELL이 2
+TBL_BREAK = {"NONE": 0, "TABLE": 1, "CELL": 2}
 CAPTION_SIDE = {"LEFT": 0, "RIGHT": 1, "TOP": 2, "BOTTOM": 3}
 APPLY_PAGE = {"BOTH": 0, "EVEN": 1, "ODD": 2}
 NUM_TYPE = {"PAGE": 0, "FOOTNOTE": 1, "ENDNOTE": 2, "PICTURE": 3, "TABLE": 4, "EQUATION": 5}
@@ -97,7 +85,6 @@ FIELD_ID = {"UNKNOWN": "%unk", "DATE": "%dte", "DOC_DATE": "%ddt", "PATH": "%pat
             "MAILMERGE": "%mmg", "CROSSREF": "%xrf", "FORMULA": "%fmu", "CLICK_HERE": "%clk", "SUMMARY": "%smr",
             "USER_INFO": "%usr", "HYPERLINK": "%hlk", "MEMO": "%unk", "PRIVATE_INFO_SECURITY": "%cpr",
             "TABLEOFCONTENTS": "%toc"}
-# 확장 컨트롤 문자 코드(숨은 설명 tcmt는 23 — 한컴 저장본)
 CODE = {"secd": 2, "cold": 2, "tbl ": 11, "gso ": 11, "eqed": 11, "tcmt": 23, "head": 16, "foot": 16, "fn  ": 17,
         "en  ": 17, "atno": 18, "nwno": 21, "pgct": 21, "form": 11, "pghd": 21, "pgnp": 21, "idxm": 22, "bokm": 22, "tcps": 23,
         "tdut": 23}
@@ -112,12 +99,10 @@ ARROW = {k: i for i, k in enumerate(["NORMAL", "ARROW", "CONCAVE_ARROW", "EMPTY_
 ARROW_SZ = {k: i for i, k in enumerate(["SMALL_SMALL", "SMALL_MEDIUM", "SMALL_LARGE", "MEDIUM_SMALL", "MEDIUM_MEDIUM",
                                         "MEDIUM_LARGE", "LARGE_SMALL", "LARGE_MEDIUM", "LARGE_LARGE"])}
 OUTLINE_STYLE = {"NORMAL": 0, "OUTER": 1, "INNER": 2}
-SHADOW_SIDES = {1: (0, 2), 2: (1, 2), 3: (0, 3), 4: (1, 3)}    # 평행 그림자(왼위·오위·왼아래·오아래) → 여백 번호(왼0 오1 위2 아래3)
+SHADOW_SIDES = {1: (0, 2), 2: (1, 2), 3: (0, 3), 4: (1, 3)}
 
 
 def shadow_margin(margins, kind, ox, oy, sign):
-    """한컴은 평행 그림자 쪽 두 변의 HWP 여백에 600 + 그림자 거리를 더해 둔다. HWPX에는 뺀 값을 쓴다
-    (예: HWPX 여백 0, 그림자 거리 −453 → HWP 여백 147). sign +1 = HWPX→HWP."""
     m = [v - (1 << 32) if v >= 1 << 31 else v for v in margins]
     if kind in SHADOW_SIDES:
         h, v = SHADOW_SIDES[kind]
@@ -138,7 +123,6 @@ COMPOSE_CIRCLE = {k: i for i, k in enumerate(["CHAR", "SHAPE_CIRCLE", "SHAPE_REV
                                               "SHAPE_ROUNDED_RECTANGLE", "SHAPE_EMPTY_CIRCULATE_TRIANGLE",
                                               "SHAPE_THIN_CIRCULATE_TRIANGLE"])}
 
-# 한컴 빈 문서에서 그대로 가져오는 작은 스트림(개인 정보 없음)
 FILE_HEADER = (b"HWP Document File".ljust(32, b"\0") + struct.pack("<IIII", 0x05010100, 1, 0, 4)).ljust(256, b"\0")
 JS_VERSION = bytes.fromhex("6364800000f7df88a908000000")
 JS_DEFAULT = bytes.fromhex("63604005ff8100006ebb6ed114000000")
@@ -161,7 +145,6 @@ def B(el, name):
 
 
 def color(s, none=0xFFFFFFFF):
-    """'#RRGGBB' → COLORREF(0x00BBGGRR). '#AARRGGBB'은 앞 두 자리를 위 바이트로. 'none' → 0xFFFFFFFF."""
     if not s:
         return none
     if s == "none":
@@ -177,7 +160,6 @@ def wchar(s):
 
 
 def num(s):
-    """HWPX 실수 표기(한컴은 inf·-nan(ind)도 씀) → float."""
     s = (s or "0").strip()
     if "nan" in s:
         return struct.unpack("<d", bytes.fromhex("000000000000f8ff"))[0]
@@ -192,12 +174,10 @@ def child(el, *names):
     return el
 
 
-CASE_NS = {"http://www.hancom.co.kr/hwpml/2016/paragraph"}   # 이 case는 우리가 아는 확장(수준 8~10 등) → case 값을 씀
+CASE_NS = {"http://www.hancom.co.kr/hwpml/2016/paragraph"}
 
 
 def switched(el, name):
-    """el 바로 아래 또는 hp:switch 안의 name 요소. switch면 CASE_NS의 case를, 아니면 hp:default를 쓴다
-    (여백·줄 간격은 default 값 = HWP에 담기는 값, HwpUnitChar case는 그 절반)."""
     if el.find(name) is not None:
         return el.find(name)
     for sw in el.findall(HP + "switch"):
@@ -210,11 +190,9 @@ def switched(el, name):
     return None
 
 
-UNIT2 = [True]                                   # 문서가 HwpUnitChar 방식(1.31판 이후)인지 — Conv가 정한다
+UNIT2 = [True]
 
 
-
-# 양식 개체: HWP 종류 ID ↔ HWPX 요소(체크 상자·입력 상자는 문서로 확인, 나머지는 추정)
 FORM_ID = {"+cbt": "checkBtn", "+edt": "edit", "+rbt": "radioBtn", "+pbt": "btn", "+cmb": "comboBox", "+lbx": "listBox",
             "+sbr": "scrollBar"}
 FORM_COMMON = [("Name", "wstring", "name"), ("GroupName", "wstring", "groupName"), ("TabStop", "bool", "tabStop"),
@@ -235,8 +213,6 @@ FORM_ELEMENT = {v: k for k, v in FORM_ID.items()}
 
 
 def unit_factor(el, owner, holder=None):
-    """HWPX 길이 값 → HWP 값 배수. HwpUnitChar 방식 문서에서 switch 밖(owner 바로 아래, 또는 holder가 owner 바로 아래)에
-    unit="HWPUNIT"이면 2(probe), hp:default 쪽 값·unit 없는 값·옛 판(1.2·1.3, switch 없음)은 1(이미 HWP 값)."""
     if el is None or A(el, "unit") != "HWPUNIT" or not UNIT2[0]:
         return 1
     parent = holder if holder is not None else el
@@ -244,7 +220,6 @@ def unit_factor(el, owner, holder=None):
 
 
 def u16s(s):
-    """str → UTF-16 코드 단위 목록."""
     b = s.encode("utf-16-le", errors="surrogatepass")
     return list(struct.unpack(f"<{len(b) // 2}H", b))
 
@@ -258,9 +233,9 @@ class Conv:
     def __init__(self, path):
         self.z = zipfile.ZipFile(path)
         self.warnings = []
-        self.fields = {}                          # fieldBegin id → (컨트롤 ID, Prop, editable, 메모 번호) — fieldEnd가 씀
-        self.memos = []                           # 구역 끝(수준 1)에 붙일 메모 내용 레코드
-        self.merged_in = []                       # 변경 추적 BodyText 판에서 다음 문단과 합쳐 들어온 run 사본
+        self.fields = {}
+        self.memos = []
+        self.merged_in = []
         raw = self.z.read("Contents/header.xml")
         self.header = etree.fromstring(raw)
         UNIT2[0] = b"HwpUnitChar" in raw
@@ -272,7 +247,6 @@ class Conv:
         if not self.section_files:
             self.section_files = sorted((n for n in self.z.namelist() if re.match(r"Contents/section\d+\.xml$", n)),
                                         key=lambda n: int(re.findall(r"\d+", n)[-1]))
-        # 바이너리: content.hpf의 BinData 항목 순서 = BIN_DATA 번호(1부터)
         self.bins = []
         for iid, it in self.items.items():
             href = it.get("href", "")
@@ -284,7 +258,6 @@ class Conv:
         if msg not in self.warnings:
             self.warnings.append(msg)
 
-    # ───────── 문서 정보 ─────────
     def docinfo(self):
         h = self.header
         ref = h.find(HH + "refList")
@@ -319,7 +292,7 @@ class Conv:
                     + [len(borders), len(chars), len(tabs), len(numberings), len(bullets), len(paras), len(styles),
                        len(memos), len(tcs), len(tcas)]})
         for iid, href in self.bins:
-            ext = os.path.splitext(href)[1].lstrip(".").upper()   # 한컴 HWPX→HWP는 대문자(BIN0001.PNG)
+            ext = os.path.splitext(href)[1].lstrip(".").upper()
             add(18, 1, {"attr": 1, "bin_id": self.bin_id[iid], "ext": ext})
         for lang in LANGS:
             for f in faces[lang]:
@@ -347,7 +320,6 @@ class Conv:
                         "line_type": BORDER_TYPE.get(A(e, "lineType"), 1), "line_color": color(A(e, "lineColor")),
                         "fill_color": color(A(e, "fillColor")), "active_color": color(A(e, "activeColor")),
                         "memo_type": 0})
-        # 변경 추적: 작성자(97)·내용(96) — ID_MAPPINGS 개수와 레코드 수가 맞아야 한컴이 연다(안 맞으면 못 엶)
         for e in tcas:
             add(97, 1, {"name": A(e, "name", ""), "_rest": struct.pack("<II", I(e, "mark", 1), 0)})
         for e in tcs:
@@ -367,8 +339,6 @@ class Conv:
         return recs
 
     def track_change(self, e):
-        """변경 추적 내용(정답지 4개 문서): 종류(Insert 16·Delete 17·ParaShape 19), 시각(컴퓨터 지역 시간대, 연·월·일·시·분),
-        작성자 번호, 0, ParaShape면 4 + 문단 모양 번호, 숨김."""
         import datetime
         typ = A(e, "type", "Insert")
         t = datetime.datetime.strptime(A(e, "date", "1970-01-01T00:00:00Z"), "%Y-%m-%dT%H:%M:%SZ")
@@ -383,8 +353,6 @@ class Conv:
                 "time": [t.year, t.month, t.day, t.hour, t.minute, I(e, "authorID", 1)], "_rest": rest}
 
     def print_info(self):
-        """settings.xml의 PrintInfo → 한컴이 HWP에 쓰는 셋(아이템 ID·종류 순서는 정답지 132개 그대로).
-        PrintMethod·ZoomX·ZoomY 자리는 값으로 확인, 나머지(0인 것들) 자리는 추정."""
         if "settings.xml" not in self.z.namelist():
             return None
         root = etree.fromstring(self.z.read("settings.xml"))
@@ -400,7 +368,7 @@ class Conv:
                  (0x401F, 7, "ZoomX"), (0x401D, 6, "PrintCropMark"), (0x401A, 6, "BinderHoleType"),
                  (0x4010, 7, "OverlapSize"), (0x4020, 7, "ZoomY")]
         inner = {"id": 519, "unk_2": 0, "items": [{"id": i, "type": t, "value": v[n] & 0xFFFFFFFF}
-                                                    for i, t, n in order if n in v]}   # 없는 항목은 한컴도 안 씀
+                                                    for i, t, n in order if n in v]}
         return {"id": 540, "unk_2": 0, "items": [{"id": 519, "type": 0x8000, "value": inner}]}
 
     def face(self, f):
@@ -422,7 +390,7 @@ class Conv:
         if fb is None:
             return f
         wb, gr, ib = fb.find(HC + "winBrush"), fb.find(HC + "gradation"), fb.find(HC + "imgBrush")
-        alphas = []                               # 투명도 바이트 순서: 단색·그러데이션·그림
+        alphas = []
         if wb is not None:
             f["type"] |= 1
             hs = A(wb, "hatchStyle")
@@ -462,7 +430,7 @@ class Conv:
         sides = [e.find(HH + n) for n in ("leftBorder", "rightBorder", "topBorder", "bottomBorder")]
         dg = e.find(HH + "diagonal")
         diag = (BORDER_TYPE.get(A(dg, "type", "SOLID"), 1), self.width(A(dg, "width")), color(A(dg, "color"), 0)) \
-            if dg is not None else (0, 1, 0)          # 대각선 요소가 없으면 한컴은 종류 0·굵기 1(0.12 mm)
+            if dg is not None else (0, 1, 0)
         return {"attr": attr, "line_types": [BORDER_TYPE.get(A(s, "type", "NONE"), 0) for s in sides],
                 "line_widths": [self.width(A(s, "width")) for s in sides],
                 "line_colors": [color(A(s, "color"), 0) for s in sides],
@@ -490,7 +458,7 @@ class Conv:
         attr |= (e.find(HH + "emboss") is not None) << 13 | (e.find(HH + "engrave") is not None) << 14
         attr |= (e.find(HH + "supscript") is not None) << 15 | (e.find(HH + "subscript") is not None) << 16
         sshape = A(so, "shape", "NONE")
-        if sshape in LINE_SHAPE:                  # 취소선 = 가운데 밑줄(종류 2) + 취소선 비트(probe)
+        if sshape in LINE_SHAPE:
             attr |= 1 << 18 | LINE_SHAPE[sshape] << 26
             if UNDERLINE.get(A(ul, "type", "NONE"), 0) == 0:
                 attr = attr & ~0xFC | 2 << 2 | LINE_SHAPE[sshape] << 4
@@ -508,7 +476,7 @@ class Conv:
         for t in e.iter(HH + "tabItem"):
             if t.getparent().tag == HP + "case":
                 continue
-            pos = max(I(t, "pos"), 0) * unit_factor(t, e)   # 음수 위치는 한컴이 0으로
+            pos = max(I(t, "pos"), 0) * unit_factor(t, e)
             its.append([pos, TAB_TYPE.get(A(t, "type"), 0), BORDER_TYPE.get(A(t, "leader", "NONE"), 0), 0])
         return {"attr": B(e, "autoTabLeft") | B(e, "autoTabRight") << 1, "tabs": its}
 
@@ -556,7 +524,7 @@ class Conv:
         def m(name):
             el = child(mg, HC + name)
             if el is not None and A(el, "unit") == "CHAR" and UNIT2[0] and mg.getparent() is e:
-                return I(el, "value") * 2 + 1           # 글자 단위 = 2×값 + 1(맨 아래 비트가 단위 표시)
+                return I(el, "value") * 2 + 1
             return I(el, "value") * (unit_factor(el, e, mg) if el is not None else 1)
         return {"attr1": attr1, "left": m("left"), "right": m("right"), "indent": m("intent"), "prev": m("prev"),
                 "next": m("next"), "line_spacing_old": self.spacing(ls, e), "tab_def_id": I(e, "tabPrIDRef"),
@@ -569,10 +537,7 @@ class Conv:
         v = I(ls, "value", 160)
         return v if A(ls, "type", "PERCENT") == "PERCENT" or ls is None else v * unit_factor(ls, e)
 
-    # ───────── 본문 ─────────
     def merged(self, ps):
-        """변경 추적 BodyText 판: 문단 끝까지 지운 문단은 다음 문단과 한 문단이 된다(한컴 저장본과 같게). 머리 값은 앞 문단 것.
-        원본 나무는 ViewText 판에도 쓰므로 합칠 때는 사본을 고친다."""
         if not getattr(self, "final", False):
             return ps
 
@@ -590,7 +555,7 @@ class Conv:
                 for ch in p:
                     if etree.QName(ch).localname != "linesegarray":
                         c = copy.deepcopy(ch)
-                        self.merged_in.append(c)          # 뒤에서 합쳐 들어온 run(남는 글 없으면 글자 모양을 남기지 않음)
+                        self.merged_in.append(c)
                         cur.append(c)
             if end_deleted(p):
                 if p is not ps[-1]:
@@ -605,7 +570,7 @@ class Conv:
         recs = []
         for i, p in enumerate(paras):
             recs += self.para(p, 0, i == len(paras) - 1)
-        recs += self.memos                        # 메모 내용은 구역 끝에 모아 둔다
+        recs += self.memos
         self.memos = []
         return recs
 
@@ -619,9 +584,9 @@ class Conv:
     def para(self, p, lv, last):
         text, runs, ctrls, tags = [], [], [], []
         mask = 0
-        pen = []                                  # 열린 형광펜 (시작 위치, 색)
-        track = {}                                # 열린 변경 추적 Id → (시작 위치, 종류)
-        final = getattr(self, "final", False)     # 변경 추적 문서의 BodyText 판: 지운 내용 빼고 표시 없음
+        pen = []
+        track = {}
+        final = getattr(self, "final", False)
         st_ = {"del": False, "touched": False}
         merged_in = {id(x) for x in getattr(self, "merged_in", [])}
 
@@ -648,8 +613,8 @@ class Conv:
                 text.extend(u16s(s))
 
         for run in p.findall(HP + "run"):
-            if id(run) in merged_in:              # 합쳐 들어온 run이 남기는 글이 없으면 글자 모양도 남기지 않는다
-                snap, start = [r[:] for r in runs], len(text)  # (시험 문서 merge_A·B: 합친 문단 끝 = 앞 문단 마지막 run 모양)
+            if id(run) in merged_in:
+                snap, start = [r[:] for r in runs], len(text)
             run_at(I(run, "charPrIDRef"))
             for el in run:
                 tag = etree.QName(el).localname
@@ -738,7 +703,7 @@ class Conv:
                                                "horzpos", "horzsize")] + [I(s, "flags") & 0xFFFFFFFF])
         if not runs:
             runs = [[0, 0]]
-        if final and st_["touched"]:              # 한컴 BodyText: 바뀐 문단은 줄 배치 없이(열 때 다시 짬)
+        if final and st_["touched"]:
             segs = []
         runs = [r for r in runs if r[0] < len(text)] or [[0, runs[0][1]]]
         pens = [t_ for t_ in tags if t_[2] >> 24 == 2]
@@ -765,7 +730,6 @@ class Conv:
         return out + ctrls
 
     def ctrl(self, c, lv, text, ctrls):
-        """hp:ctrl 아래 요소 하나 → 글자 + 레코드. 쓴 컨트롤 코드의 비트를 돌려준다."""
         tag = etree.QName(c).localname
 
         def ext(name, records):
@@ -852,7 +816,7 @@ class Conv:
         params = {pp.get("name"): (pp.text or "") for pp in c.iter() if etree.QName(pp).localname in
                   ("stringParam", "integerParam", "booleanParam")}
         prop = int(params.get("Prop", "0") or 0)
-        attr = B(c, "editable") | B(c, "dirty") << 15 | (typ == "CROSSREF") << 1   # 상호 참조는 비트 1(정답지 5/5)
+        attr = B(c, "editable") | B(c, "dirty") << 15 | (typ == "CROSSREF") << 1
         memo = int(params.get("Number", "0") or 0) if typ == "MEMO" else 0
         self.fields[A(c, "id")] = (text_id, prop, B(c, "editable"), memo)
         d = {"ctrl_id": name, "attr": attr, "extra_attr": prop & 0xFF, "command": params.get("Command", ""),
@@ -891,7 +855,7 @@ class Conv:
         attr |= (border == "SHOW_FIRST") << 8 | (fill == "SHOW_FIRST") << 9
         attr |= LIST_DIR.get(A(s, "textDirection", "HORIZONTAL"), 0) << 16 | B(vis, "hideFirstEmptyLine") << 19
         attr |= APPLY_PAGE.get(A(st, "pageStartsOn", "BOTH"), 0) << 20 | B(grid, "wonggojiFormat") << 22
-        attr |= (s.find(HP + "masterPage") is not None) << 29   # 바탕쪽이 있으면 비트 29(공개 HWP 367구역: 있음 3 = 비트 3)
+        attr |= (s.find(HP + "masterPage") is not None) << 29
         d = {"ctrl_id": "secd", "attr": attr, "column_gap": I(s, "spaceColumns"), "vert_grid": I(grid, "lineGrid"),
              "horz_grid": I(grid, "charGrid"), "default_tab": I(s, "tabStop", 8000),
              "numbering_para_shape_id": I(s, "outlineShapeIDRef"), "start_page": I(st, "page"),
@@ -914,7 +878,7 @@ class Conv:
             recs.append([75, lv + 1, bytearray(R.encode(75, {
                 "attr": attr, "left": I(off, "left"), "right": I(off, "right"), "top": I(off, "top"),
                 "bottom": I(off, "bottom"), "border_fill_id": I(pb, "borderFillIDRef")}))])
-        for mp in s.findall(HP + "masterPage"):      # 바탕쪽: 구역 정의 아래 LIST_HEADER(머리말 모양) + 문단
+        for mp in s.findall(HP + "masterPage"):
             it = self.items.get(mp.get("idRef"))
             if it is None:
                 self.warn("바탕쪽 파일을 찾지 못함: " + str(mp.get("idRef")))
@@ -973,7 +937,7 @@ class Conv:
         return {"ctrl_id": name, "attr": attr, "v_offset": I(pos, "vertOffset"), "h_offset": I(pos, "horzOffset"),
                 "width": I(sz, "width"), "height": I(sz, "height"), "z_order": I(el, "zOrder"),
                 "margins": [I(om, k) for k in ("left", "right", "top", "bottom")],
-                "instance_id": (I(el, "id") or zlib.crc32(etree.tostring(el)) | 0x40000000) & 0xFFFFFFFF,  # id 없으면 만든다(한컴도 새로 매김)
+                "instance_id": (I(el, "id") or zlib.crc32(etree.tostring(el)) | 0x40000000) & 0xFFFFFFFF,
                 "prevent_page_break": 0,
                 "description": ((sc.text or "") if sc is not None else "").replace("\n", "\r\n"), "_rest": b"\0\0"}
 
@@ -1008,7 +972,6 @@ class Conv:
                 recs += [[72, lv + 1, bytearray(R.encode(72, lh))]] + body
         return recs
 
-    # ───────── 그리기 개체·수식 ─────────
     def equation(self, e, lv):
         recs = [[71, lv, bytearray(R.encode(71, self.obj_common(e, "eqed")))]]
         recs += self.caption(e, lv)
@@ -1021,7 +984,6 @@ class Conv:
         return recs
 
     def form(self, e, lv):
-        """양식 개체(입력 상자·체크 상자 등): 개체 공통 'form' + FORM_OBJECT(종류 ID 두 번, 속성 문자열)."""
         tag = etree.QName(e).localname
 
         def items(table):
@@ -1128,7 +1090,6 @@ class Conv:
         return [[76, lv, bytearray(R.encode(76, d))]] + kids
 
     def sc_attr(self, e, tag, flip, rot):
-        """비트 0·1 뒤집기, 16 묶음(묶음 개체·묶인 개체), 17 묶인 개체, 19 rotateimage, 24 글상자, 26·29 그림(정답지에서)."""
         a = B(flip, "horizontal") | B(flip, "vertical") << 1 | B(rot, "rotateimage") << 19
         if tag == "container" or I(e, "groupLevel"):
             a |= 1 << 16
@@ -1195,7 +1156,6 @@ class Conv:
             "instance_id": I(e, "instid") & 0xFFFFFFFF, "effects": 0, "orig_width": I(dim, "dimwidth"),
             "orig_height": I(dim, "dimheight"), "alpha": int(num(A(img, "alpha", "0")))}))]
 
-    # ───────── 저장 ─────────
     def build(self):
         streams = {"FileHeader": FILE_HEADER}
         docinfo = write_records(self.docinfo())
@@ -1203,7 +1163,7 @@ class Conv:
         tracked = self.header.find(".//" + HH + "trackChange") is not None
         for n in self.section_files:
             root = etree.fromstring(self.z.read(n if n.startswith("Contents/") else "Contents/" + n.split("/")[-1]))
-            if tracked:                           # 변경 추적: BodyText = 지운 내용 뺀 판, ViewText = 표시가 든 판(한컴과 같게)
+            if tracked:
                 views.append(write_records(self.section(root)))
                 self.final = True
                 sections.append(write_records(self.section(root)))
@@ -1221,7 +1181,7 @@ class Conv:
             streams[f"ViewText/Section{i}"] = deflate(s)
         for iid, href in self.bins:
             data = self.z.read(href)
-            ext = os.path.splitext(href)[1].lstrip(".").upper()   # 한컴 HWPX→HWP는 대문자(BIN0001.PNG)
+            ext = os.path.splitext(href)[1].lstrip(".").upper()
             streams[f"BinData/BIN{self.bin_id[iid]:04X}.{ext}"] = deflate(data)
         names = self.z.namelist()
         if "Preview/PrvText.txt" in names:
@@ -1239,7 +1199,6 @@ class Conv:
 
 
 def summary_info():
-    """최소 OLE 속성 집합(코드 페이지 UTF-16만). FMTID = HwpSummaryInformation."""
     fmtid = bytes.fromhex("60B6A29F6110D411B4C6006097C09D8C")
     sec = struct.pack("<II", 24, 1) + struct.pack("<II", 1, 16) + struct.pack("<HHhH", 2, 0, 1200, 0)
     head = struct.pack("<HHI", 0xFFFE, 0, 0x00020A00) + b"\0" * 16 + struct.pack("<I", 1) + fmtid + struct.pack("<I", 48)

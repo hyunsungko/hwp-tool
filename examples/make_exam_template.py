@@ -1,11 +1,3 @@
-"""Build the example exam template (skills/hwp-tool/scripts/forms/example_template.hwpx) without Hancom.
-
-The template is what `exam build` fills: a cover section, then a two-column body section with a subject band
-paragraph and three prototype items - one with a vertical choice table (4x2), one with a horizontal choice table
-(2x4), and one with a 「보기」 box (3x3) above its choices - and a second subject band. All text is made up.
-
-    python examples/make_exam_template.py [output.hwpx]
-"""
 import os
 import sys
 import tempfile
@@ -14,13 +6,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, os.pardir, "skills", "hwp-tool", "scripts")
 sys.path.insert(0, SCRIPTS)
 
-import hwpx_direct as X  # noqa: E402
+import hwpx_direct as X
 
 NONE = {"line": "none", "sides": "all"}
 
 
 def item(n, first_table, stem, inner):
-    """One prototype item: a 2x2 table (number | stem / content spanning both columns) and tables in the content cell."""
     ops = [
         {"op": "table.create", "at": "end", "data": [[f"{n}.", stem], ["", ""]], "col_widths_mm": [7, 68], "size": 10},
         {"op": "table.merge", "table": first_table, "cells": "A2:B2"},
@@ -61,12 +52,12 @@ def main():
                     "then": [{"op": "table.merge", "cells": "A2:C2"}, {"op": "table.merge", "cells": "A3:C3"}]},
                    choices_vertical(["ㄱ", "ㄴ", "ㄱ, ㄴ", "ㄴ, ㄷ"])])
     ops += o
-    ops.append(dict(band, text="제 2 과목  예시 과목 나"))     # 2과목부터의 띠는 build가 떼어 과목 앞마다 넣는다
-    ops.append({"op": "page_break", "before": "제 2 과목"})   # 과목마다 새 쪽(단 나누기는 쪽 나눔을 과목 경계로 본다)
+    ops.append(dict(band, text="제 2 과목  예시 과목 나"))
+    ops.append({"op": "page_break", "before": "제 2 과목"})
     for _ in X.edit(None, body, ops):
         pass
 
-    d = X.Hwpx(body)                          # 본문은 2단(구역 첫 문단의 단 정의)
+    d = X.Hwpx(body)
     col = next(d.sections[0].iter(X.HP + "colPr"))
     col.set("colCount", "2")
     col.set("sameGap", "1134")

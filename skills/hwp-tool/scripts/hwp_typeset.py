@@ -1,15 +1,3 @@
-"""조판 다듬기 — 한컴이 실제로 짠 줄 배치를 읽어 사람 편집자가 하던 마무리를 자동으로 한다.
-
-- 낱말 끊김 맞춤(fit_words): 줄 끝에서 낱말이 갈리거나("프로그/램") 마지막 줄에 한두 글자만 남은 문단을 찾아,
-  그 줄의 글자만 자간을 조금 줄여 끌어올리거나(최대 -10%) 늘려 내린다(최대 +10%). 한글 줄 나눔은 글자 단위 그대로.
-- 단 채우기(balance_columns): 단마다 아래 빈 높이를 재서 그 단 문항들 사이 간격으로 나눈다 → 단 끝·가운데 선이 쪽 끝까지.
-- 부정어 강조(emphasize): '옳지 않은·아닌·틀린…' 뒤에 '것'이 오면 밑줄·굵게.
-- 여기까지 내어쓰기(hang_markers): '가. ', '• ' 같은 머리 글 뒤에서 한컴 액션 ParagraphShapeIndentAtCaret(Ctrl+Shift+Tab)을
-  실제 배치 위에서 실행 → 둘째 줄이 머리 글 뒤 첫 글자에 화소 단위로 맞는다.
-
-줄 배치는 한컴이 다시 저장한 HWPX의 linesegarray(textpos=줄 첫 글자 위치, vertpos·vertsize=단 안 세로 위치·높이)로 읽는다.
-한컴을 쓰는 함수(relayout·hang_markers)는 hwp_com.Session으로 숨긴 데스크톱에서만 돈다.
-"""
 import math
 import os
 import re
@@ -22,15 +10,13 @@ OPEN_OPT = "forceopen:true;versionwarning:false"
 
 NEGATIVE_RX = re.compile(
     r"((?<![가-힣])[가-힣]*지\s?(?:않은|않는)|(?<![가-힣])(?:거리가|관계가|관련이)\s?(?:먼|없는)|관계없는|관련없는|"
-    r"잘못\s?연결된|잘못된|틀린|아닌|없는)(?=\s?(?:것|[가-힣]{1,4}[은는을를이가]\s?\?))")     # 뒤에 '것' 또는 '자는?·경우는?' 같은 짧은 물음
+    r"잘못\s?연결된|잘못된|틀린|아닌|없는)(?=\s?(?:것|[가-힣]{1,4}[은는을를이가]\s?\?))")
 
 MARKER_RX = re.compile(r"^(\s*(?:[•·▪■□○●◦ㆍ※\-–]|[ⓐ-ⓩ①-⑳㉠-㉭㉮-㉻]|[가-하]\.|[ㄱ-ㅎ]\.|\([가-하ㄱ-ㅎ]\)|"
                        r"[가-하ㄱ-ㅎ]\)|\(\d{1,2}\)|\d{1,2}\)|\d{1,2}\.)\s+)")
 
 
-# ───────────────────────── 줄 배치 읽기 ─────────────────────────
 def lines_of(p):
-    """문단 p 자신의 줄(첫 글자 위치 순). 각 줄: textpos·vertpos·vertsize·spacing·horzpos·horzsize."""
     ls = p.find(HP + "linesegarray")
     if ls is None:
         return []
@@ -40,7 +26,6 @@ def lines_of(p):
 
 
 def plain_text(p):
-    """글자만 든 문단이면 그 글, 탭·개체가 섞였으면 None(줄 위치 단위가 달라 다루지 않음)."""
     items = explode(p)
     if any(i.kind not in ("ch", "empty") for i in items):
         return None
@@ -54,8 +39,6 @@ def _w(ch):
 
 
 def word_breaks(text, lines):
-    """줄 사이에서 낱말이 갈린 곳(split)과 마지막 줄에 한두 글자만 남은 곳(widow). 각 항목:
-    kind, line(아래 줄 번호), s(위 줄 시작), pos(아래 줄 시작), a·b(갈린 낱말 처음·끝)."""
     starts = [l["textpos"] for l in lines]
     blanks = [(m.start(), m.end()) for m in re.finditer(r"\(\s*\)", text)]
     out = []
@@ -78,7 +61,7 @@ def word_breaks(text, lines):
                 a -= 1
             while b < len(text) and not text[b].isspace():
                 b += 1
-            for b0, b1 in blanks:             # 낱말이 빈칸 괄호에 붙어 있으면 괄호까지 한 덩어리
+            for b0, b1 in blanks:
                 if b0 < a <= b1:
                     a = b0
                     while a > starts[i - 1] and not text[a - 1].isspace():
@@ -94,9 +77,7 @@ def word_breaks(text, lines):
     return out
 
 
-# ───────────────────────── 한컴(숨긴 데스크톱) ─────────────────────────
 def relayout(hwp, src, out):
-    """한컴으로 열어 HWPX로 다시 저장(줄 배치가 채워짐). → 쪽수"""
     if not hwp.Open(os.path.abspath(src), "", OPEN_OPT):
         raise RuntimeError("한컴이 열지 못함: " + src)
     pages = hwp.PageCount
@@ -106,8 +87,6 @@ def relayout(hwp, src, out):
 
 
 def hang_markers(hwp, src, out, texts):
-    """texts: [(문단 글, 머리 글 길이)]. 한컴에서 그 문단을 찾아 머리 글 끝에서 '여기까지 내어쓰기'를 실행하고 HWPX로 저장.
-    같은 글이 여러 번 나오면 나온 순서대로 모두. → 실행한 문단 수"""
     from hwp_com import ComDoc
     if not hwp.Open(os.path.abspath(src), "", OPEN_OPT):
         raise RuntimeError("한컴이 열지 못함: " + src)
@@ -131,7 +110,6 @@ def hang_markers(hwp, src, out, texts):
 
 
 def marker_paras(d, paras):
-    """머리 글('가. ', '• ' …)로 시작하는 글자 문단 → [(문단, 글, 머리 글 길이)]."""
     out = []
     for p in paras:
         t = plain_text(p)
@@ -142,9 +120,7 @@ def marker_paras(d, paras):
     return out
 
 
-# ───────────────────────── 부정어 강조 ─────────────────────────
 def emphasize(d, paras, rx=NEGATIVE_RX, look=None):
-    """paras 안에서 rx에 맞는 글을 밑줄·굵게. → (바꾼 문단 수, 바꾼 곳 수)"""
     look = look or {"bold": True, "underline": True}
     np_, nm = 0, 0
     for p in paras:
@@ -165,9 +141,7 @@ def emphasize(d, paras, rx=NEGATIVE_RX, look=None):
     return np_, nm
 
 
-# ───────────────────────── 낱말 끊김 자간 맞춤 ─────────────────────────
 def _apply_spacing(d, p, entries):
-    """entries [(시작, 끝, 자간 증감%)]를 글자에 적용(겹치면 뒤 항목이 이김)."""
     items = explode(p)
     idx = [k for k, it in enumerate(items) if it.kind == "ch"]
     delta = [0] * len(idx)
@@ -183,9 +157,8 @@ def _apply_spacing(d, p, entries):
 
 
 def _plan(text, iss, prev, max_pull, max_push):
-    """한 문단의 첫 문제에 대한 조정 하나 (시작, 끝, 자간%, 방식). prev = 같은 줄에 전에 쓴 조정."""
     s, pos, a, b = iss["s"], iss["pos"], iss["a"], iss["b"]
-    W = sum(_w(c) for c in text[s:pos]) + 0.3          # 위 줄 너비(em, 남는 틈 0.3으로 봄)
+    W = sum(_w(c) for c in text[s:pos]) + 0.3
     pull_lo = None
     if b > s:
         cnt = b - s
@@ -211,7 +184,7 @@ def _plan(text, iss, prev, max_pull, max_push):
     ok_pull = pull is not None and pull <= max_pull
     ok_push = push is not None and push <= max_push
     tail = text[b:].strip()
-    short_tail = 0 < len(tail) <= 3 and " " not in tail        # 끌어올리면 마지막 줄에 짧은 꼬리만 남는다
+    short_tail = 0 < len(tail) <= 3 and " " not in tail
     if ok_pull and ok_push:
         if short_tail or push < pull:
             return (s, pos, push, "push")
@@ -226,7 +199,6 @@ def _plan(text, iss, prev, max_pull, max_push):
 
 
 def word_wrapped(d, p):
-    """문단이 어절 단위 줄 나눔(BREAK_WORD)이면 True — 낱말이 갈리지 않으니 짧은 마지막 줄도 온전한 낱말이다."""
     pid = p.get("paraPrIDRef")
     for pr in d.header.iter(HH + "paraPr"):
         if pr.get("id") == pid:
@@ -258,11 +230,9 @@ def count_breaks(d, idxs):
 
 
 def fit_words(hwp, base, out, scope, max_rounds=12, max_pull=10, max_push=10, log=None):
-    """base(한컴이 저장한 HWPX)에서 scope(d)가 돌려준 문단 번호(d.all_paras() 기준)의 낱말 끊김을 자간으로 맞춘다.
-    조정은 문단마다 [(시작, 끝, 자간%)]로 모아 매 바퀴 base에 새로 입혀 한컴으로 다시 짠다. → 결과 dict"""
     work = tempfile.mkdtemp(prefix="hwpfit_")
     cur = base
-    adj = {}             # 문단 번호 → [(s, e, dv, how)]
+    adj = {}
     stuck = set()
     first = None
     for rnd in range(max_rounds + 1):
@@ -309,7 +279,6 @@ def fit_words(hwp, base, out, scope, max_rounds=12, max_pull=10, max_push=10, lo
             "자간 범위": [min(dvs), max(dvs)] if dvs else [], "못 맞춘 곳": [list(w) for w in where]}
 
 
-# ───────────────────────── 단 채우기 ─────────────────────────
 def body_height(sec):
     pp = sec.find(f".//{HP}secPr/{HP}pagePr")
     m = pp.find(HP + "margin")
@@ -318,7 +287,6 @@ def body_height(sec):
 
 
 def columns(sec, is_item=None):
-    """본문 문단을 단별로 묶는다(세로 위치가 줄거나 같으면, 또는 쪽·단 나눔이면 새 단). → [[(문단 번호, 위, 아래, 문항인가, 쪽 나눔)], …]"""
     is_item = is_item or (lambda p: any(el.tag == HP + "tbl" for r in p.findall(HP + "run") for el in r))
     cols, prev = [], None
     for i, p in enumerate(sec.findall(HP + "p")):
@@ -336,7 +304,6 @@ def columns(sec, is_item=None):
 
 
 def pages_of(cols, ncol=2):
-    """단 묶음을 쪽으로: 쪽 나눔이 있거나 단 ncol개가 차면 새 쪽. → [[단 번호…], …]"""
     pages = []
     for ci, col in enumerate(cols):
         if not pages or col[0][4] or len(pages[-1]) >= ncol:
@@ -356,9 +323,6 @@ def _para_after(d, ppid):
 
 
 def _partition(hs, avail, gap, margin=300):
-    """문항 높이 hs를 차례대로 min(단 수, 문항 수)개 단에 빈 단 없이 나눈다.
-    채울 때 문항 사이 한 칸에 더해질 높이(남는 높이 ÷ 문항 사이 수, 문항 하나뿐인 단은 남는 높이 전부)의
-    가장 큰 값이 가장 작게, 같으면 제곱 합이 작게 → 과목 전체에서 문항 간격이 고르다. → 단 시작 문항 번호 목록(없으면 None)"""
     K, C = len(hs), min(len(avail), len(hs))
     pre = [0]
     for h in hs:
@@ -395,7 +359,6 @@ def _partition(hs, avail, gap, margin=300):
 
 
 def plan_columns(sec, is_item, ncol=2):
-    """과목(쪽 나눔으로 시작하는 묶음)마다 문항을 그 과목 쪽들의 단 전부에 높이가 고르게 나눌 단 나눔 자리. → ({문단 번호}, 기록)"""
     H = body_height(sec)
     cols = columns(sec, is_item)
     segs = []
@@ -435,8 +398,6 @@ def plan_columns(sec, is_item, ncol=2):
 
 
 def balance_columns(hwp, base, out, section=1, is_item=None, ncol=2, max_rounds=5, log=None):
-    """① 과목마다 문항을 그 과목 쪽들의 단 전부에 높이가 고르게 나눈다(단 나눔).
-    ② 단마다 아래 빈 높이를 그 단 문항 사이 간격에 고르게 나눈다(단 끝·가운데 선이 쪽 끝까지). → 결과 dict"""
     work = tempfile.mkdtemp(prefix="hwpbal_")
     sec0 = Hwpx(base).sections[section]
     H = body_height(sec0)

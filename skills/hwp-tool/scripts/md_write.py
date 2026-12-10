@@ -1,46 +1,46 @@
-"""Markdown → HWPX/HWP, 한컴 없이(직접 경로). 공공기관·기업 보고서 모양으로 쓴다.
-
-  python hwp_tool.py write 보고서.md -o 보고서.hwp --engine direct [--header 머리말]
-
-글꼴: 제목 HY헤드라인M · 보고서 본문·표 맑은 고딕(왼쪽 정렬) · 논문 본문 휴먼명조.
-- `# 제목` → 표지 제목 상자(위·아래 굵은 선), 바로 아래 짧은 문단은 부제
-- `## 1. 장 제목` → 번호 띠(남색 번호 칸 + 밑줄 친 제목 칸), 다음 내용과 같은 쪽에
-- `### 소제목` → □ 소제목,  `- 항목` → ○ 항목(내어쓰기),  `1. 항목` → 번호 그대로
-- 표 → 좌우 바깥 테두리 없음, 위·아래 굵은 남색 선, 머리줄 음영·굵게·가운데, 첫 칸 굵게·옅은 음영(같은 값은 세로 합침),
-  숫자 열 오른쪽, 합계·소계 줄 굵게·음영. 2열 표의 '항목|내용' 머리줄은 빼고 왼쪽 칸을 이름표로. 낮은 표는 쪽에서 안 나눔
-- `> 인용` → 강조 상자(옅은 바탕 + 왼쪽 굵은 선)
-- `![캡션](그림.png)` → 그림(폭 150mm) + <그림 n> 캡션
-- ```kpi 블록(줄마다 `값 | 이름 | 설명`) → 「핵심 지표」 상자: 바깥 표 안에 지표 표(표 안에 표)
-"""
 import os
 import re
 
 import hwpx_direct as X
 
 NAVY, ACCENT, GRAY, LIGHT = "#1F3864", "#C55A11", "#8C96A8", "#DCE6F2"
-LABEL, TOTAL = "#F2F5FA", "#EEF2F8"          # 이름표 칸(2열 표 왼쪽)·합계 줄 바탕
+LABEL, TOTAL = "#F7F8FB", "#EEF1F7"
+THEME, TINT, HAIR = "#1F3864", "#E8EDF5", "#C5CCD8"
+RULE, LINE, HEADF = THEME, HAIR, TINT
+ANNEXF, TOTALF = THEME, TINT
+MARGINS = {"left": 20, "right": 20, "top": 15, "bottom": 15, "header": 10, "footer": 10}
+BODY_W = 170
+PAGE_BODY_MM = 297 - 15 - 15 - 10 - 10
 HEAD, BODYF, TABLEF = "HY헤드라인M", "휴먼명조", "맑은 고딕"
-REPORTF = "맑은 고딕"                        # 보고서 본문(2026-10-21: 명조 양쪽 정렬은 어절 줄 나눔에서 띄어쓰기가 벌어졌다)
-# 보고서 본문은 왼쪽 정렬: 어절 단위 줄 나눔(기본)과 양쪽 정렬을 함께 쓰면 긴 어절(주소 등) 앞 줄의 띄어쓰기가 크게 벌어진다
-BODY = {"font": REPORTF, "size": 11, "align": "left", "line_spacing": 170, "after_pt": 5, "word_wrap": "word"}
+REPORTF = "맑은 고딕"
+HANG_MM = 4.5
+BODY = {"font": REPORTF, "size": 10.5, "align": "justify", "line_spacing": 160, "before_pt": 0, "after_pt": 4,
+        "word_wrap": "word", "widow_orphan": True}
 STYLE = {
-    "subtitle": {"font": TABLEF, "size": 11, "align": "right", "after_pt": 16, "color": "#595959"},
-    3: {"font": REPORTF, "size": 12, "bold": True, "color": NAVY, "before_pt": 10, "after_pt": 4, "keep_with_next": True,
+    "subtitle": {"font": REPORTF, "size": 10, "align": "right", "line_spacing": 150, "before_pt": 3, "after_pt": 6,
+                 "color": "#555555"},
+    2: {"font": REPORTF, "size": 13, "bold": True, "align": "left", "line_spacing": 130, "before_pt": 0, "after_pt": 0,
+        "keep_with_next": True, "word_wrap": "word"},
+    "gap": {"font": REPORTF, "size": 6, "line_spacing": 100, "before_pt": 0, "after_pt": 0},
+    "annex": {"font": REPORTF, "size": 15, "bold": True, "after_pt": 8, "keep_with_next": True, "word_wrap": "word"},
+    "note": {"font": REPORTF, "size": 8.5, "align": "left", "left_mm": 0, "indent_mm": -2.6, "line_spacing": 140,
+             "before_pt": 1, "after_pt": 1, "color": "#555555", "word_wrap": "word"},
+    3: {"font": REPORTF, "size": 11.5, "bold": True, "color": THEME, "before_pt": 6, "after_pt": 3, "keep_with_next": True,
         "word_wrap": "word"},
     4: {"font": REPORTF, "size": 11, "bold": True, "before_pt": 6, "after_pt": 3, "keep_with_next": True, "word_wrap": "word"},
-    "bullet": {**BODY, "left_mm": 6, "indent_mm": -4, "after_pt": 3},
+    "bullet": {**BODY, "align": "left", "left_mm": 0, "indent_mm": -HANG_MM, "after_pt": 3},
     "number": {**BODY, "left_mm": 6, "indent_mm": -5, "after_pt": 3},
-    "caption": {"font": TABLEF, "size": 10, "align": "center", "after_pt": 10, "color": "#404040"},
+    "caption": {"font": TABLEF, "size": 9.5, "bold": True, "align": "center", "line_spacing": 140, "before_pt": 5, "after_pt": 2,
+                "color": "#333333", "word_wrap": "word"},
 }
-GENERIC_HEAD = {"항목", "구분", "내용", "값", "설명", "비고", ""}     # 2열 표에서 이것뿐인 머리줄은 빼고 왼쪽 칸을 이름표로
-TOTAL_WORDS = {"합계", "소계", "계", "총계", "총합", "합"}
+GENERIC_HEAD = {"항목", "구분", "내용", "값", "설명", "비고", ""}
+TOTAL_WORDS = {"합계", "소계", "계", "총계", "총합", "합", "종합"}
 NUMBER = re.compile(r"^[-+±△▲▽]?\s*[\d,]+(\.\d+)?\s*(원|천원|백만원|억원|%|명|개|건|회|시간|일|개월|년)?$")
 INLINE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\[([^\]]+)\]\([^)]+\)|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])")
 NONE = {"line": "none", "sides": "all"}
 
 
 def runs(text):
-    """한 줄 글 → [{text, bold}]: **굵게**·`코드`·[링크](주소)를 푼다."""
     out, pos = [], 0
     for m in INLINE.finditer(text):
         if m.start() > pos:
@@ -63,7 +63,6 @@ def plain(s):
 
 
 def blocks(md):
-    """Markdown → [(종류, 값)]. 종류: h1~h3, p, bullet, number, quote, table, image, kpi."""
     lines = md.replace("\r\n", "\n").split("\n")
     out, i, para = [], 0, []
 
@@ -74,7 +73,15 @@ def blocks(md):
     while i < len(lines):
         s = lines[i].rstrip()
         m = re.match(r"^(#{1,6})\s+(.*)$", s)
-        if s.strip().startswith("```kpi"):
+        if s.strip().startswith("```chart"):
+            flush()
+            spec = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                spec.append(lines[i])
+                i += 1
+            out.append(("chart", "\n".join(spec)))
+        elif s.strip().startswith("```kpi"):
             flush()
             rows = []
             i += 1
@@ -110,51 +117,171 @@ def blocks(md):
         elif s.startswith(">"):
             flush()
             out.append(("quote", s.lstrip("> ").strip()))
+        elif re.match(r"^\s*<!--\s*쪽\s*-->\s*$", s):
+            flush()
+            out.append(("pagebreak", ""))
         elif re.match(r"^\s*(-{3,}|\*{3,}|_{3,})\s*$", s) or not s.strip():
             flush()
         else:
+            if para and re.match(r"^\s*(주\s*[:：)]|※|\*\s|자료\s*[:：]|출처\s*[:：])", s):
+                flush()
             para.append(s)
         i += 1
     flush()
     return out
 
 
-def col_widths(rows, total_mm, label=False):
-    """칸 너비: 칸마다 글 길이에 비례(최소 16mm). label=True면 rows에 머리줄이 없고 첫 칸이 이름표다."""
+def char_em(ch):
+    o = ord(ch)
+    if o >= 0x2E80:
+        return 0.95
+    if ch.isdigit():
+        return 0.56
+    if ch in "%@&WM":
+        return 0.86
+    if ch.isupper():
+        return 0.64
+    if ch.isalpha():
+        return 0.52
+    if ch == " ":
+        return 0.28
+    if ch in "().,:;'`|!-~·ㆍ[]/":
+        return 0.36
+    return 0.6
+
+
+_FONTS = {}
+
+
+def _font(bold):
+    if bold not in _FONTS:
+        try:
+            from PIL import ImageFont
+            path = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "malgunbd.ttf" if bold else "malgun.ttf")
+            _FONTS[bold] = ImageFont.truetype(path, 1000)
+        except Exception:
+            _FONTS[bold] = None
+    return _FONTS[bold]
+
+
+def text_mm(text, size_pt, ratio=100, bold=False):
+    f = _font(bold)
+    em = f.getlength(text) / 1000 if f is not None else sum(char_em(ch) for ch in text) * (1.06 if bold else 1.0)
+    return em * size_pt * 0.3528 * ratio / 100 * 0.97
+
+
+CELL_MARGIN_MM = 1.5
+PAD_MM = 2 * CELL_MARGIN_MM + 0.4
+
+
+def col_widths(rows, total_mm, label=False, size=10, ratio=100, head_rows=0):
     n = len(rows[0])
-    body = rows if label else rows[1:]
-    need = [max(min(len(r[c]), 60) for r in rows) + 3 for c in range(n)]
-    # 칸 최소 너비: 본문 줄(머리 줄 빼고)의 가장 긴 어절이 한 줄에 들어가게(9.5pt 한글 약 3.6mm·영숫자 약 2mm + 칸 여백 5mm, 40mm까지)
-    def word_mm(wd):
-        return sum(3.6 if ord(ch) > 0x2E80 else 2.0 for ch in wd)
-    low = [min(40.0, max(16.0, max((word_mm(wd) for r in body for wd in r[c].split()), default=0) + 5)) for c in range(n)]
-    # 첫 칸(분류·이름표)이 짧은 글(14자 이하)뿐이면 가장 긴 글이 통째로 한 줄에 들어가게('정보제공 수단'이 두 줄로
-    # 꺾이던 것 — 2026-10-21). 2·3열 표는 넓이의 40%, 그보다 많은 열은 25%까지(다른 칸을 너무 좁히지 않게)
-    if all(len(r[0]) <= 14 for r in rows):
-        cap = total_mm * (0.4 if n <= 3 else 0.25)
-        low[0] = max(low[0], min(cap, max(word_mm(r[0]) + 1.0 * r[0].count(" ") for r in rows) + 6))
-    w = [max(low[c], total_mm * need[c] / sum(need)) for c in range(n)]
-    over = sum(w) - total_mm                 # 넘친 만큼은 최소보다 넓은 칸에서 덜어 낸다
-    room = [w[c] - low[c] for c in range(n)]
-    if over > 0 and sum(room) > over:
-        w = [w[c] - over * room[c] / sum(room) for c in range(n)]
-    k = total_mm / sum(w)
-    return [round(x * k, 1) for x in w]
+    low, nat = [], []
+    for c in range(n):
+        lo = na = 6.0
+        for k, r in enumerate(rows):
+            t = r[c].strip()
+            if not t:
+                continue
+            bold = k < head_rows
+            lo = max(lo, max(text_mm(w, size, ratio, bold) for w in t.split()) + PAD_MM)
+            if not bold:
+                na = max(na, min(text_mm(t, size, ratio, bold) + PAD_MM, 75.0))
+        low.append(lo)
+        nat.append(max(na, lo))
+    return low, nat
 
 
-def table_height_mm(rows, widths, size_pt=10, pad_pt=3):
-    """표 높이 어림(mm): 줄마다 가장 많이 꺾이는 칸의 줄 수 × 줄 높이 + 칸 위아래 여백."""
-    line = size_pt * 0.3528 * 1.3
+def fit_widths(low, nat, total_mm):
+    w = list(low)
+    extra = total_mm - sum(w)
+    if extra <= 0:
+        k = total_mm / sum(w)
+        return [round(x * k, 1) for x in w]
+    want = [nat[c] - low[c] for c in range(len(w))]
+    if sum(want) > 0:
+        give = min(extra, sum(want))
+        w = [w[c] + give * want[c] / sum(want) for c in range(len(w))]
+        extra -= give
+    if extra > 0:
+        w = [x + extra * x / sum(w) for x in w]
+    return [round(x, 1) for x in w]
+
+
+def even_widths(low, nat, total_mm):
+    n = len(low)
+    if n == 1:
+        return [round(total_mm, 1)]
+    first = min(max(nat[0], low[0]), max(total_mm * 0.36, min(total_mm * 0.5, total_mm - sum(nat[1:]))))
+    rest = (total_mm - first) / (n - 1)
+    if all(low[c] <= rest for c in range(1, n)):
+        if first < rest:
+            first = rest = total_mm / n
+        return [round(first, 1)] + [round(rest, 1)] * (n - 1)
+    w = [first] + [low[c] for c in range(1, n)]
+    spare = total_mm - sum(w)
+    if spare < 0:
+        return None
+    return [round(w[0], 1)] + [round(w[c] + spare / (n - 1), 1) for c in range(1, n)]
+
+
+def plan_table(rows, total_mm, head_rows):
+    global PAD_MM
+    keep = PAD_MM
+    for size, margin in ((9.5, 1.5), (9, 1.0), (8, 0.71), (8, 0.5)):
+        PAD_MM = 2 * margin + 0.4
+        try:
+            low, nat = col_widths(rows, total_mm, size=size, ratio=100, head_rows=head_rows)
+        finally:
+            PAD_MM = keep
+        if sum(nat) > total_mm:
+            continue
+        rest = (total_mm - min(max(nat[0], low[0]), max(total_mm * 0.36, min(total_mm * 0.5, total_mm - sum(nat[1:]))))) / max(1, len(low) - 1)
+        if all(nat[c] <= rest for c in range(1, len(low))):
+            w = even_widths(low, nat, total_mm)
+            if w:
+                return size, margin, w, True
+        return size, margin, fit_widths(nat, nat, total_mm), True
+    for size, margin in ((8, 0.71), (8, 0.5)):
+        PAD_MM = 2 * margin + 0.4
+        try:
+            low, nat = col_widths(rows, total_mm, size=size, ratio=100, head_rows=head_rows)
+        finally:
+            PAD_MM = keep
+        if sum(low) <= total_mm:
+            return size, margin, fit_widths(low, nat, total_mm), True
+    low, nat = col_widths(rows, total_mm, size=8, ratio=100, head_rows=head_rows)
+    return 8, 0.5, fit_widths(low, nat, total_mm), False
+
+
+def table_height_mm(rows, widths, size_pt=10, pad_pt=3, ratio=100):
+    line = size_pt * 0.3528 * 1.35
     pad = 2 * pad_pt * 0.3528 + 1.0
     total = 0.0
     for r in rows:
         n = 1
         for c, text in enumerate(r):
-            room = max(5.0, widths[c] - 3.6)
-            mm_ = sum((size_pt / 9.5) * (3.6 if ord(ch) > 0x2E80 else 2.0) for ch in text)
+            room = max(5.0, widths[c] - PAD_MM)
+            mm_ = text_mm(text, size_pt, ratio)
             n = max(n, -(-mm_ // room) if mm_ else 1)
         total += n * line + pad
     return total
+
+
+def header_groups(head):
+    groups = []
+    c = 0
+    n = len(head)
+    while c < n:
+        parts = head[c].split(" ", 1)
+        k = c + 1
+        if len(parts) == 2 and parts[0] and parts[1]:
+            while k < n and head[k].startswith(parts[0] + " ") and head[k][len(parts[0]) + 1:].strip():
+                k += 1
+        if k - c >= 2:
+            groups.append((c, k - 1, parts[0]))
+        c = k
+    return groups
 
 
 def cell(c, r):
@@ -162,10 +289,13 @@ def cell(c, r):
 
 
 class Ops:
-    """ops와 표 번호(문서 순서·칸 안 표 포함)를 함께 센다."""
     def __init__(self, width_mm, base_dir):
         self.ops, self.n, self.w, self.dir, self.fig = [], 0, width_mm, base_dir, 0
-        self.page_break = False                  # 장마다 새 쪽으로 넘기지 않는다(이어 쓴다)
+        self.page_break = False
+        self.body_started = False
+        self.numbers_right = False
+        self.part = 0
+        self.sect = 0
 
     def add(self, *o):
         self.ops.extend(o)
@@ -182,88 +312,171 @@ class Ops:
         self.add({"op": "table.create", "table": outer, "cell": cell_ref, "data": data, "col_widths_mm": widths, **kw})
         return self.n
 
-    # ── 꾸밈 ──
     def title(self, text, sub=None):
-        t = self.table([[text]], [self.w], font=HEAD, size=22, color=NAVY, align="center", pad_pt=10, table_align="center")
+        size = next((z for z in (20, 19, 18, 17, 16, 15) if text_mm(text, z, bold=True) <= self.w - 6), 16)
+        t = self.table([[text]], [self.w], font=REPORTF, size=size, bold=True, color=THEME, align="left", pad_pt=0,
+                       cell_line_spacing=130, cell_margin_mm=1.0, cell_margin_v_mm=2.5, out_margin_mm={"left": 0, "right": 0, "top": 0, "bottom": 2},
+                       table_align="left", word_wrap="word")
         self.add({"op": "table.border", "table": t, "cells": "A1", **NONE},
-                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "0.7mm", "color": NAVY, "sides": "top,bottom"},
-                 {"op": "table.fill", "table": t, "cells": "A1", "color": "#F3F6FB"})
+                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "1.0mm", "color": THEME, "sides": "top"},
+                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "0.25mm", "color": THEME, "sides": "bottom"})
         if sub:
             self.add({"op": "p", "runs": runs(sub), **STYLE["subtitle"]})
 
-    def chapter(self, text):
-        m = re.match(r"^(\d+)[.)]?\s*(.*)$", text)
-        num, name = (m.group(1), m.group(2)) if m else ("■", text)
-        t = self.table([[num, plain(name)]], [12, self.w - 12], font=HEAD, size=14, color=NAVY, pad_pt=3,
-                       table_align="left", keep_with_next="chain", page_break=self.page_break)
-        self.add({"op": "table.border", "table": t, "cells": "A1:B1", **NONE},
-                 {"op": "table.fill", "table": t, "cells": "A1", "color": NAVY},
-                 {"op": "char", "table": t, "cells": "A1", "color": "#FFFFFF"},
-                 {"op": "table.align", "table": t, "cells": "A1", "h": "center", "v": "middle"},
-                 {"op": "table.align", "table": t, "cells": "B1", "h": "left", "v": "middle"},
-                 {"op": "table.border", "table": t, "cells": "B1", "line": "solid", "width": "0.5mm", "color": NAVY, "sides": "bottom"})
+    def banner(self, tag, name, page_break=False):
+        size = next((z for z in (15, 14, 13, 12) if text_mm(name, z, bold=True) <= self.w - 30), 12)
+        tw = max(16.0, round(text_mm(tag, 14, bold=True) + 8, 1))
+        tb = self.table([[tag, name]], [tw, round(self.w - tw, 1)], font=REPORTF, size=size, bold=True, align="left", pad_pt=0,
+                        cell_line_spacing=130, cell_margin_mm=3.0, cell_margin_v_mm=2.4, out_margin_mm={"left": 0, "right": 0, "top": 0, "bottom": 2},
+                        table_align="left", word_wrap="word", page_break=page_break, keep_with_next="chain")
+        self.add({"op": "table.border", "table": tb, "cells": "A1:B1", **NONE},
+                 {"op": "table.fill", "table": tb, "cells": "A1", "color": THEME},
+                 {"op": "table.fill", "table": tb, "cells": "B1", "color": TINT},
+                 {"op": "char", "table": tb, "cells": "A1", "color": "#FFFFFF", "size": 14},
+                 {"op": "char", "table": tb, "cells": "B1", "color": THEME},
+                 {"op": "table.border", "table": tb, "cells": "A1:B1", "line": "solid", "width": "0.5mm", "color": THEME, "sides": "top"},
+                 {"op": "table.align", "table": tb, "cells": "A1", "h": "center", "v": "middle"},
+                 {"op": "table.align", "table": tb, "cells": "B1", "h": "left", "v": "middle"})
+        self.body_started = False
+        self.sect = 0
 
-    def data_table(self, rows):
-        """자료 표. 머리줄(음영·굵게·가운데·남색), 첫 칸(분류) 굵게·옅은 음영·같은 값은 세로로 합침, 숫자 열 오른쪽,
-        합계·소계 줄 굵게·음영. 2열 표의 머리줄이 '항목|내용'처럼 이름뿐이면 빼고 왼쪽 칸을 이름표로 쓴다."""
+    def chapter(self, text, page_break=False):
+        t = plain(text).strip()
+        m = re.match(r"^(\d{1,2})\s*[.)]\s*(.+)$", t)
+        if m:
+            self.sect, t = int(m.group(1)), m.group(2).strip()
+        else:
+            self.sect += 1
+        if self.body_started and not page_break:
+            self.add({"op": "p", "text": "", **STYLE["gap"], "keep_with_next": True})
+        self.body_started = True
+        tb = self.table([[str(self.sect), t]], [6.5, round(self.w - 6.5, 1)], font=REPORTF, size=12.5, bold=True, align="left", pad_pt=0,
+                        cell_line_spacing=120, cell_margin_mm=1.8, cell_margin_v_mm=0.9, out_margin_mm={"left": 0, "right": 0, "top": 1.5, "bottom": 1.8},
+                        table_align="left", word_wrap="word", page_break=page_break, keep_with_next="chain")
+        self.add({"op": "table.border", "table": tb, "cells": "A1:B1", **NONE},
+                 {"op": "table.fill", "table": tb, "cells": "A1", "color": THEME},
+                 {"op": "char", "table": tb, "cells": "A1", "color": "#FFFFFF", "size": 10.5},
+                 {"op": "table.border", "table": tb, "cells": "B1", "line": "solid", "width": "0.25mm", "color": THEME, "sides": "bottom"},
+                 {"op": "table.align", "table": tb, "cells": "A1", "h": "center", "v": "middle"},
+                 {"op": "table.align", "table": tb, "cells": "B1", "h": "left", "v": "middle"})
+
+    def annex(self, text):
+        t = plain(text).strip()
+        m = re.match(r"^((?:붙임|별첨|부록|첨부)\s*\d*)[.)]?\s*(.*)$", t)
+        tag, name = (m.group(1).strip(), m.group(2).strip()) if m else (t, "")
+        if not name:
+            self.add({"op": "p", "runs": [{"text": t, "bold": True}], **STYLE["annex"], "page_break_before": True})
+            return
+        self.banner(tag, name, page_break=True)
+
+    def part_head(self, text):
+        self.part += 1
+        t = re.sub(r"^\d{1,2}\s*[.)]\s*", "", plain(text).strip())
+        self.banner(f"{self.part:02d}", t, page_break=True)
+
+    def data_table(self, rows, keep_next=False):
         data = [[plain(c) for c in r] for r in rows]
         head = not (len(data[0]) == 2 and len(data) >= 3 and all(c.strip() in GENERIC_HEAD for c in data[0]))
         if not head:
             data = data[1:]
-        nr, nc = len(data), len(data[0])
-        top = 1 if head else 0                   # 본문 첫 줄(0부터)
-        # 첫 칸이 비었거나 위와 같은 값인 줄은 위 분류 칸과 세로로 합친다. 합치면 칸 글이 이어 붙으므로 미리 비운다
-        groups, r = [], top
-        while r < nr:
-            k = r + 1
-            while k < nr and (not data[k][0].strip() or data[k][0].strip() == data[r][0].strip()):
-                k += 1
-            if data[r][0].strip() and k - 1 > r:
-                groups.append((r, k - 1))
-                for j in range(r + 1, k):
-                    data[j][0] = ""
-            r = k
-        totals = [r for r in range(top, nr) if any(c.replace(" ", "") in TOTAL_WORDS for c in data[r][:2])]
-        nums = [c for c in range(1, nc) if any(data[r][c].strip() for r in range(top, nr))
-                and all(NUMBER.match(data[r][c].strip()) for r in range(top, nr) if data[r][c].strip())]
-        widths = col_widths(data, self.w, label=not head)
+        nc = len(data[0])
+        hg = header_groups(data[0]) if head else []
+        hr = 0
+        if hg:
+            top, sub = list(data[0]), list(data[0])
+            grouped = set()
+            for c1, c2, name in hg:
+                for c in range(c1, c2 + 1):
+                    top[c] = name if c == c1 else ""
+                    sub[c] = data[0][c][len(name) + 1:].strip()
+                    grouped.add(c)
+            for c in range(nc):
+                if c not in grouped:
+                    sub[c] = ""
+            data = [top, sub] + data[1:]
+            hr = 2
+        elif head:
+            hr = 1
+        nr = len(data)
+        groups, vgroups = [], []
+        for c in range(min(2, nc)):
+            vals = [data[r][c].strip() for r in range(hr, nr)]
+            if c == 1 and (len(set(vals)) > len(vals) / 2 or any(NUMBER.match(v) for v in vals if v)):
+                continue
+            r = hr
+            while r < nr:
+                k = r + 1
+                while k < nr and (not data[k][c].strip() or data[k][c].strip() == data[r][c].strip()):
+                    k += 1
+                if data[r][c].strip() and k - 1 > r:
+                    (groups if c == 0 else vgroups).append((r, k - 1))
+                    for j in range(r + 1, k):
+                        data[j][c] = ""
+                r = k
+        totals = [r for r in range(hr, nr) if any(c.replace(" ", "") in TOTAL_WORDS for c in data[r][:2])]
+        nums = [c for c in range(1, nc) if any(data[r][c].strip() for r in range(hr, nr))
+                and all(NUMBER.match(data[r][c].strip()) for r in range(hr, nr) if data[r][c].strip())]
+        measure = [list(r) for r in data]
+        for c1, c2, name in hg:
+            measure[0][c1] = ""
+        size, margin, widths, fits = plan_table(measure, self.w, hr)
+        vmargin = 0.7 if size < 9 else (0.9 if nr > 12 else 1.2)
         last = cell(nc - 1, nr - 1)
-        # 낮은 표(본문 높이의 1/3 이하로 어림)는 글자처럼 취급해 쪽에서 나누지 않고 제목·문단과 함께 통째로 옮긴다(수지예산
-        # 10줄이 수입·지출로 갈라졌다). 높은 표는 자리 차지로 두어 줄 단위로 나눈다(통째로 넘기면 앞 쪽 아래 절반이 빈다).
-        # 자리 차지 표를 나누지 않게만 하면 표만 다음 쪽으로 가고 제목·뒤 문단은 앞 쪽에 남는다 — 2026-10-21
-        t = self.table(data, widths, font=TABLEF, size=10, header=head, header_fill=LIGHT,
-                       align="left", word_wrap="word", pad_pt=3, table_align="center",
-                       inline=table_height_mm(data, widths) <= 80)
+        small = nr - hr <= 12 or size < 9
+        kw = {"inline": True} if small else {"inline": False, "split": "CELL"}
+        t = self.table(data, widths, font=TABLEF, size=size, spacing=-3, header=hr > 0, header_rows=max(hr, 1),
+                       header_fill=HEADF, align="center", word_wrap="word", pad_pt=0, cell_line_spacing=130, cell_margin_mm=margin,
+                       cell_margin_v_mm=vmargin, out_margin_mm={"left": 0, "right": 0, "top": 0.8, "bottom": 2.0},
+                       table_align="left", keep_with_next="chain" if keep_next else False, **kw)
+        if hg:
+            done = set()
+            for c1, c2, name in hg:
+                self.add({"op": "table.merge", "table": t, "cells": f"{cell(c1, 0)}:{cell(c2, 0)}"})
+                done.update(range(c1, c2 + 1))
+            for c in range(nc):
+                if c not in done:
+                    self.add({"op": "table.merge", "table": t, "cells": f"{cell(c, 0)}:{cell(c, 1)}"})
         for r1, r2 in groups:
             self.add({"op": "table.merge", "table": t, "cells": f"A{r1 + 1}:A{r2 + 1}"})
-        self.add({"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.12mm", "color": GRAY, "sides": "all"},
-                 {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.5mm", "color": NAVY, "sides": "top,bottom"},
-                 {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "none", "sides": "left,right"})
-        if head:
-            self.add({"op": "table.border", "table": t, "cells": f"A1:{cell(nc - 1, 0)}", "line": "solid", "width": "0.3mm", "color": NAVY, "sides": "bottom"},
-                     {"op": "char", "table": t, "cells": f"A1:{cell(nc - 1, 0)}", "color": NAVY},
-                     {"op": "table.align", "table": t, "cells": f"A1:{cell(nc - 1, 0)}", "h": "center", "v": "middle"})
-        if nr > top:
-            first = f"A{top + 1}:{cell(0, nr - 1)}"
-            self.add({"op": "char", "table": t, "cells": first, "bold": True},
-                     {"op": "table.fill", "table": t, "cells": first, "color": LABEL},
-                     {"op": "table.align", "table": t, "cells": first, "h": "center", "v": "middle"})
-            for c in nums:
-                self.add({"op": "table.align", "table": t, "cells": f"{cell(c, top)}:{cell(c, nr - 1)}", "h": "right", "v": "middle"})
+        for r1, r2 in vgroups:
+            self.add({"op": "table.merge", "table": t, "cells": f"B{r1 + 1}:B{r2 + 1}"})
+        self.add({"op": "table.border", "table": t, "cells": f"A1:{last}", **NONE},
+                 {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.12mm", "color": HAIR, "sides": "horz"},
+                 {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.4mm", "color": THEME, "sides": "top,bottom"})
+        if hr:
+            self.add({"op": "table.border", "table": t, "cells": f"A{hr}:{cell(nc - 1, hr - 1)}", "line": "solid", "width": "0.25mm",
+                      "color": THEME, "sides": "bottom"},
+                     {"op": "char", "table": t, "cells": f"A1:{cell(nc - 1, hr - 1)}", "bold": True})
+        if hr:
+            self.add({"op": "table.align", "table": t, "cells": f"A1:{cell(nc - 1, hr - 1)}", "h": "center", "v": "middle"})
+        if nr > hr:
+            first = f"A{hr + 1}:{cell(0, nr - 1)}"
+            self.add({"op": "table.align", "table": t, "cells": f"A{hr + 1}:{last}", "h": "center", "v": "middle"})
+            if not head:
+                self.add({"op": "char", "table": t, "cells": first, "bold": True})
+            for c in range(0, nc):
+                body = [data[r][c].strip() for r in range(hr, nr) if data[r][c].strip()]
+                if body and c not in nums and (max(len(x) for x in body) >= 16 or
+                                               max(text_mm(x, size) for x in body) > widths[c] - 2 * margin):
+                    self.add({"op": "table.align", "table": t, "cells": f"{cell(c, hr)}:{cell(c, nr - 1)}", "h": "left", "v": "middle"})
+            if self.numbers_right:
+                for c in nums:
+                    self.add({"op": "table.align", "table": t, "cells": f"{cell(c, hr)}:{cell(c, nr - 1)}", "h": "right", "v": "middle"})
             for r in totals:
                 row = f"{cell(1 if any(g[0] < r <= g[1] for g in groups) else 0, r)}:{cell(nc - 1, r)}"
                 self.add({"op": "char", "table": t, "cells": row, "bold": True},
-                         {"op": "table.fill", "table": t, "cells": row, "color": TOTAL})
+                         {"op": "table.fill", "table": t, "cells": row, "color": TOTALF})
+        return t
 
     def callout(self, text):
-        t = self.table([[" ", text]], [2.5, self.w - 2.5], font=REPORTF, size=10.5, pad_pt=4, word_wrap="word", table_align="center")
-        self.add({"op": "table.border", "table": t, "cells": "A1:B1", **NONE},
-                 {"op": "table.fill", "table": t, "cells": "A1", "color": ACCENT},
-                 {"op": "table.fill", "table": t, "cells": "B1", "color": "#FDF3EA"},
-                 {"op": "char", "table": t, "cells": "B1", "color": "#3B2A1A"})
+        t = self.table([[text]], [self.w], font=REPORTF, size=10.5, pad_pt=0, word_wrap="word", table_align="left",
+                       cell_margin_mm=3.0, cell_margin_v_mm=1.8, out_margin_mm={"left": 0, "right": 0, "top": 1.5, "bottom": 1.5})
+        self.add({"op": "table.border", "table": t, "cells": "A1", **NONE},
+                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "1.0mm", "color": THEME, "sides": "left"},
+                 {"op": "table.fill", "table": t, "cells": "A1", "color": TINT},
+                 {"op": "char", "table": t, "cells": "A1", "color": "#1A1A1A"})
 
     def kpi(self, rows):
-        """「핵심 지표」 상자: 바깥 표(제목 줄 + 칸) 안에 지표 표를 넣는다."""
         n = len(rows)
         outer = self.table([["핵심 지표"], [""]], [self.w], font=HEAD, size=13, color="#FFFFFF", pad_pt=4, table_align="center")
         self.add({"op": "table.fill", "table": outer, "cells": "A1", "color": NAVY},
@@ -281,49 +494,113 @@ class Ops:
                  {"op": "char", "table": inner, "cells": f"A3:{cell(n - 1, 2)}", "size": 9, "color": "#595959"})
         self.add({"op": "p", "text": "", "size": 6})
 
-    def image(self, cap, path):
+    def image(self, cap, path, keep_next=False, width_mm=None):
         p = path if os.path.isabs(path) else os.path.join(self.dir, path)
         self.fig += 1
-        self.add({"op": "p", "text": "", "align": "center", "size": 4, "keep_with_next": True},     # 그림은 캡션과 같은 쪽에
-                 {"op": "image", "at": "end", "path": p, "width_mm": min(self.w, 150)},
-                 {"op": "p", "runs": [{"text": f"<그림 {self.fig}> ", "bold": True}, {"text": cap}], **STYLE["caption"]})
+        self.add({"op": "p", "runs": [{"text": f"[그림 {self.fig}] {cap}"}], **STYLE["caption"], "keep_with_next": True},
+                 {"op": "p", "text": "", "align": "center", "size": 4, "keep_lines": True, "keep_with_next": keep_next},
+                 {"op": "image", "at": "end", "path": p, "width_mm": width_mm or min(self.w, 150)})
+
+    def chart(self, spec, keep_next=False):
+        import hwp_chart
+        path, cap, width = hwp_chart.render_block(spec, self.dir)
+        self.image(cap, path, keep_next=keep_next, width_mm=min(self.w, width))
 
 
-def to_ops(md, header=None, base_dir=".", width_mm=148):
+NOTE = re.compile(r"^\s*(주\s*[:：)]|\*\s|※|자료\s*[:：]|출처\s*[:：])")
+CAPTION = re.compile(r"^\s*(\[[^\]]{1,60}\]|<표\s*\d+>.*|\[표\s*\d+\].*)\s*$")
+LABEL_RUN = re.compile(r"^(\([^)]{1,16}\))\s*")
+
+
+def note_runs(v):
+    v = re.sub(r"^\s*주\s*[:：)]\s*", "", v)
+    v = re.sub(r"^\s*\*\s+", "", v)
+    return [{"text": "* "}] + runs(v)
+
+
+def bullet_runs(v):
+    m = LABEL_RUN.match(v)
+    if not m:
+        return runs(v)
+    return [{"text": m.group(1), "bold": True}, {"text": " "}] + runs(v[m.end():])
+
+
+def to_ops(md, header=None, base_dir=".", width_mm=BODY_W):
     bs = blocks(md)
     o, title = Ops(width_mm, base_dir), None
+    o.add({"op": "page", "paper": "A4", "margins_mm": dict(MARGINS)})
     if bs and bs[0][0] == "h1":
         title = plain(bs.pop(0)[1])
         sub = bs.pop(0)[1] if bs and bs[0][0] == "p" and len(bs[0][1]) < 80 else None
         o.title(title, sub)
-    for kind, v in bs:
-        if kind in ("h1", "h2"):
+    lead = set()
+    glue = set()
+    for k, (kind, v) in enumerate(bs):
+        if kind in ("h2", "h3"):
+            j = k + 1
+            while j < len(bs) and j - k <= 3 and bs[j][0] in ("p", "bullet") and len(bs[j][1]) < 160 and not NOTE.match(bs[j][1]):
+                j += 1
+            if j < len(bs) and j > k + 1 and (bs[j][0] in ("image", "chart") or (bs[j][0] == "table" and len(bs[j][1]) <= 7)):
+                lead.update(range(k + 1, j))
+    dup = set()
+    for k, (kind, v) in enumerate(bs):
+        if kind == "chart" and k + 1 < len(bs) and bs[k + 1][0] == "table" and isinstance(v, str):
+            m = re.search(r"^값\s*[:：]\s*(.+)$", v, re.M)
+            rows = bs[k + 1][1]
+            if m and len(rows[0]) == 2:
+                vals = [x.strip() for x in m.group(1).split(",")]
+                if [plain(r[1]).strip() for r in rows[1:]] == vals:
+                    dup.add(k + 1)
+    for k, (kind, v) in enumerate(bs):
+        if k in dup:
+            continue
+        nxt = bs[k + 1] if k + 1 < len(bs) else (None, "")
+        if k + 1 in dup:
+            nxt = bs[k + 2] if k + 2 < len(bs) else (None, "")
+        before_obj = nxt[0] in ("table", "image", "chart") or k in lead
+        if kind == "pagebreak":
+            o.pending_break = True
+            continue
+        if getattr(o, "pending_break", False) and o.ops and kind in ("h1", "h2", "h3", "p", "bullet", "number"):
+            o.pending_break = False
+            if kind == "h2":
+                o.chapter(v, page_break=True)
+                continue
+            if kind == "h3" or kind in ("p", "bullet", "number"):
+                o.add({"op": "p", "text": "", "size": 2, "page_break_before": True})
+        if kind == "h1":
+            o.annex(v) if re.match(r"^\s*(붙임|별첨|부록|첨부)", plain(v)) else o.part_head(v)
+        elif kind == "h2":
             o.chapter(v)
         elif kind == "h3":
-            o.add({"op": "p", "runs": [{"text": "□ "}] + [dict(r, bold=True) for r in runs(plain(v))], **STYLE[3]})
+            o.add({"op": "p", "runs": [dict(r, bold=True) for r in runs(plain(v))], **STYLE[3]})
+        elif kind == "p" and NOTE.match(v):
+            more = nxt[0] == "p" and NOTE.match(nxt[1])
+            o.add({"op": "p", "runs": note_runs(v), **STYLE["note"], "keep_with_next": k in glue})
+        elif kind == "p" and CAPTION.match(v) and before_obj:
+            o.add({"op": "p", "runs": runs(plain(v)), **STYLE["caption"], "keep_with_next": True})
         elif kind == "p":
-            o.add({"op": "p", "runs": runs(v), **BODY})
+            o.add({"op": "p", "runs": runs(v), **BODY, "keep_with_next": (before_obj and len(v) < 160) or k in glue})
         elif kind == "bullet":
-            o.add({"op": "p", "runs": [{"text": "○ "}] + runs(v), **STYLE["bullet"]})
+            o.add({"op": "p", "runs": [{"text": "■", "color": THEME, "size": 8}, {"text": " "}] + bullet_runs(v), **STYLE["bullet"], **({"keep_with_next": True} if k in lead else {})})
         elif kind == "number":
             o.add({"op": "p", "runs": runs(v), **STYLE["number"]})
         elif kind == "quote":
             o.callout(plain(v))
         elif kind == "table":
-            o.data_table(v)
+            o.data_table(v, keep_next=nxt[0] == "p" and bool(NOTE.match(nxt[1])) or nxt[0] in ("image", "chart") or k in glue)
         elif kind == "image":
-            o.image(*v)
+            o.image(*v, keep_next=nxt[0] == "table" or (nxt[0] == "p" and bool(NOTE.match(nxt[1]))))
+        elif kind == "chart":
+            o.chart(v, keep_next=(k - 1 not in glue) and (nxt[0] == "table" or (nxt[0] == "p" and bool(NOTE.match(nxt[1])))))
         elif kind == "kpi":
             o.kpi(v)
-    o.add({"op": "header", "text": header or title or "", "align": "right"})
+    if header:
+        o.add({"op": "header", "text": header, "align": "right"})
     o.add({"op": "page_number", "pos": "bottom-center", "format": "digit", "side": "-"})
     return o.ops
 
 
-# ── 논문 모양(--style paper) ──
-# 앞머리(--- 사이 `키: 값`): title, title_en, author, running, abstract, keywords, abstract_en, keywords_en
-# 본문은 2단. `## 1. 서론` 절, `### 1.1 ...` 소절, `[^1]` 각주(`[^1]: 내용`), 표 바로 위 `<표 n> 제목` 줄은 표 제목,
-# 표 바로 아래 `자료: ...` 줄은 출처, `![제목](그림.png)` 그림 제목은 아래, `## 참고문헌` 아래 목록은 내어쓰기.
 PAPER_BODY = {"font": BODYF, "size": 10, "align": "justify", "line_spacing": 160, "indent_mm": 3.5, "word_wrap": "word"}
 PAPER_W, PAPER_GAP = 170, 8
 NOTE_REF = re.compile(r"\[\^(\w+)\]")
@@ -359,7 +636,6 @@ class PaperOps(Ops):
         self.add({"op": "p", "text": "", "size": 6})
 
     def booktabs(self, rows, caption, source):
-        """3선 표: 위·아래 굵은 선, 머리줄 아래 가는 선, 세로선 없음. 표 제목은 위, 출처는 아래."""
         data = [[plain(c) for c in r] for r in rows]
         nr, nc = len(data), len(data[0])
         last = cell(nc - 1, nr - 1)
@@ -367,7 +643,7 @@ class PaperOps(Ops):
         if caption:
             self.add({"op": "p", "runs": caption, "font": TABLEF, "size": 9, "align": "center", "before_pt": 6, "after_pt": 3,
                       "keep_with_next": True, "keep_lines": True, "word_wrap": "word"})
-        t = self.table(data, col_widths(data, self.col_w), font=TABLEF, size=8.5, align="left", word_wrap="word", pad_pt=1.2,
+        t = self.table(data, fit_widths(*col_widths(data, self.col_w, size=8.5), self.col_w), font=TABLEF, size=8.5, align="left", word_wrap="word", pad_pt=1.2,
                        table_align="center", inline=False)
         self.add({"op": "table.border", "table": t, "cells": f"A1:{last}", **NONE},
                  {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.4mm", "color": "#000000", "sides": "top,bottom"},
@@ -397,12 +673,10 @@ def to_paper_ops(md, header=None, base_dir="."):
         return ""
     md = re.sub(r"^\[\^(\w+)\]:\s*(.+)$", take_note, md, flags=re.M)
     o = PaperOps(PAPER_W, base_dir)
-    # 각주는 전 단 가로지르기: 단마다(EACH_COLUMN)로 두면 1단 구역에 각주가 있을 때 한컴이 2단 구역을 다음 쪽으로 넘긴다(실측)
     o.add({"op": "page", "paper": "A4", "margins_mm": {"left": 20, "right": 20, "top": 20, "bottom": 18, "header": 10, "footer": 8},
            "footnote_place": "merged"})
 
     def para(text, style, columns=None):
-        """글 한 문단 + 그 안의 각주들. 각주 자리 = 표시 바로 앞 글(문서에서 마지막으로 나온 곳)."""
         parts = NOTE_REF.split(text)
         op = {"op": "p", "runs": runs("".join(parts[0::2])), **style}
         if columns:
@@ -474,14 +748,25 @@ def to_paper_ops(md, header=None, base_dir="."):
             para(v, PAPER_BODY, cols)
             first = False
         i += 1
-    # 끝에 1단 구역을 새로 열면 한컴이 마지막 쪽의 두 단 높이를 맞춘다(다단 설정 나누기)
     o.add({"op": "p", "text": "", "size": 2, "columns": {"count": 1, "gap_mm": 0}})
     o.add({"op": "header", "text": header or meta.get("running") or meta.get("title", ""), "align": "right"})
     o.add({"op": "page_number", "pos": "bottom-center", "format": "digit"})
     return o.ops
 
 
-def write(md, out_hwpx, header=None, base_dir=".", style="report"):
-    """md 글 → HWPX 파일. style: report(보고서) · paper(2단 논문). 진행 줄을 yield."""
+def tighten(ops):
+    for o in ops:
+        if o.get("op") == "p":
+            if o.get("line_spacing", 0) >= 150:
+                o["line_spacing"] = o["line_spacing"] - 10
+            for k in ("before_pt", "after_pt"):
+                if o.get(k):
+                    o[k] = round(o[k] * 0.5, 1)
+    return ops
+
+
+def write(md, out_hwpx, header=None, base_dir=".", style="report", tight=False):
     ops = to_paper_ops(md, header, base_dir) if style == "paper" else to_ops(md, header, base_dir)
+    if tight and style != "paper":
+        ops = tighten(ops)
     yield from X.edit(None, out_hwpx, ops)

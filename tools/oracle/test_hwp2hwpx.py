@@ -1,6 +1,3 @@
-"""HWP → HWPX 변환기 시험(한컴 없이): HWP → hwp2hwpx → HWPX → hwpx2hwp → HWP'로 돌아와 원래 HWP와 레코드 필드를 견준다.
-hwpx2hwp가 정답지와 99% 맞으므로, 되돌아온 값이 원래와 같으면 hwp2hwpx의 값 표가 맞다는 뜻이다.
-python test_hwp2hwpx.py HWP들… [--out 폴더] [--pairs]"""
 import collections
 import os
 import sys
@@ -9,9 +6,9 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, os.pardir, os.pardir, "skills", "hwp-tool", "scripts"))
-import hwp5_to_hwpx as hwp2hwpx  # noqa: E402  (모듈 이름: vendor/hwp2hwpx와 겹치지 않게)
-import hwpx2hwp  # noqa: E402
-import test_hwpx2hwp as T  # noqa: E402
+import hwp5_to_hwpx as hwp2hwpx
+import hwpx2hwp
+import test_hwpx2hwp as T
 
 
 def main():

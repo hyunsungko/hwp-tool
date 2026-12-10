@@ -1,6 +1,3 @@
-"""HWPX → HWP 변환기 시험: 우리 변환 결과와 정답지(같은 HWPX를 한컴이 열어 HWP로 저장한 것)를 레코드 필드로 견준다.
-python test_hwpx2hwp.py <정답지 폴더> <HWPX 파일들…> [--out 폴더]
-정답지 이름 = <HWPX가 있던 폴더 이름>_<파일 이름>.hwp (make_oracle 방식). 결과: 태그·필드별로 다른 건수, 구조 차이, 예."""
 import collections
 import json
 import os
@@ -11,9 +8,9 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, os.pardir, os.pardir, "skills", "hwp-tool", "scripts"))
-import hwp5_records as R  # noqa: E402
-import hwpx2hwp  # noqa: E402
-from hwp5_direct import Hwp5, read_records  # noqa: E402
+import hwp5_records as R
+import hwpx2hwp
+from hwp5_direct import Hwp5, read_records
 
 SKIP = {66, 67, 68, 69, 70}
 
@@ -34,7 +31,6 @@ def plain(v):
 
 
 def fonts_of(recs):
-    """DocInfo → 언어별 글꼴 이름 목록(한컴은 그 컴퓨터에 없는 글꼴을 뒤로 옮기므로 번호 대신 이름으로 견준다)."""
     counts = next(R.decode(t, d)["counts"] for t, lv, d, c in recs if t == 17)
     names = [R.decode(t, d)["name"] for t, lv, d, c in recs if t == 19]
     out, i = [], 0
@@ -45,7 +41,6 @@ def fonts_of(recs):
 
 
 def by_font_name(recs, fonts):
-    """FACE_NAME은 (언어, 이름) 순으로 다시 늘어놓고, CHAR_SHAPE의 글꼴 번호는 이름으로 바꾼다."""
     out, faces = [], []
     lang, seen = 0, 0
     for t, lv, d, c in recs:
@@ -78,7 +73,6 @@ def compare(ours, ref, stat, examples, src):
         kb = [(t, lv) for t, lv, _, _ in b]
         if ka != kb:
             stat[("구조", st.split("/")[0])] += 1
-            # 처음 어긋난 자리
             i = next((i for i, (x, y) in enumerate(zip(ka, kb)) if x != y), min(len(ka), len(kb)))
             examples.setdefault(("구조", st.split("/")[0]), (src, i, ka[i:i + 4], kb[i:i + 4], len(ka), len(kb)))
         for (t1, l1, d1, c1), (t2, l2, d2, c2) in zip(a, b):
@@ -111,9 +105,9 @@ def compare(ours, ref, stat, examples, src):
                     learn(k, v1, v2)
 
 
-RECORD = collections.defaultdict(lambda: [0, 0])        # 태그 → [견준 레코드, 모든 필드가 같은 레코드]
-PAIRS = collections.defaultdict(collections.Counter)    # (태그, 필드) → (우리 값, 정답 값) 짝 — 값 표 고치기용
-BITS = collections.defaultdict(collections.Counter)     # 정수 필드에서 다른 비트: (비트, 우리→정답)
+RECORD = collections.defaultdict(lambda: [0, 0])
+PAIRS = collections.defaultdict(collections.Counter)
+BITS = collections.defaultdict(collections.Counter)
 
 
 def learn(k, v1, v2):

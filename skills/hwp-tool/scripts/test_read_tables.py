@@ -1,9 +1,7 @@
-"""읽기 표 구조 회귀 시험(2026-10-26 0032): 병합 칸은 HTML 표(rowspan·colspan), JSON에 병합 정보, 한 칸 겉치레 표는 글로,
-kordoc 감싸기(버전 고정·diff). python test_read_tables.py"""
 import json, os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hwp_tool  # noqa: E402
+import hwp_tool
 
 FORM = os.path.join(HERE, "data", "gov24_별지27_빈양식.hwp")
 
@@ -27,7 +25,6 @@ def main():
     code, js, err = run("read", FORM, "--format", "json")
     blocks = json.loads(js)["블록"]
     check("JSON에 병합 정보", any(b.get("병합") for b in blocks) and [3, 0, 5, 1] in next(b["병합"] for b in blocks if b.get("병합")))
-    # 한 칸 겉치레 표는 글로: 제목 상자(1×1 표) 안 글이 Markdown 표 없이 나온다
     T = hwp_tool.Table([["가", "나"]], [(0, 0, 1, 1, [("p", "가")]), (0, 1, 1, 1, [("p", "나")])])
     check("병합 없는 표는 Markdown 표", "| 가 | 나 |" in hwp_tool.to_markdown([("table", T)]))
     with tempfile.TemporaryDirectory() as td:

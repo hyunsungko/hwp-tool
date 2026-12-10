@@ -1,15 +1,11 @@
-"""한컴 COM 경로 — 한컴오피스가 깔린 PC에서 HWP·HWPX를 같은 명령으로 고친다.
-
-근거: 한글 오토메이션 액션 이름과 CreateAction(이름).SetID로 확인한 파라미터셋, 형식 라이브러리 HwpObject.tlb.
-"""
 import ctypes
 import os
 import re
 import subprocess
 import time
 
-HWPUNIT_PER_MM = 7200 / 25.4          # 1mm = 283.46 HWPUNIT
-PT = 100                              # 글자 크기 1pt = 100
+HWPUNIT_PER_MM = 7200 / 25.4
+PT = 100
 
 
 def mm(v):
@@ -17,7 +13,6 @@ def mm(v):
 
 
 def color(v):
-    """'#RRGGBB'·(r,g,b)·정수 → 한컴 색(0x00BBGGRR)."""
     if isinstance(v, int):
         return v
     if isinstance(v, str):
@@ -29,7 +24,6 @@ def color(v):
 
 
 def cell_name(c, r):
-    """(열, 행) 0부터 → 'A1'."""
     out, c = "", c + 1
     while c:
         c, k = divmod(c - 1, 26)
@@ -37,7 +31,7 @@ def cell_name(c, r):
     return f"{out}{r + 1}"
 
 
-NO_WINDOW = 0x08000000      # CREATE_NO_WINDOW: tasklist·taskkill이 콘솔 창을 띄우지 않게
+NO_WINDOW = 0x08000000
 
 
 def _hwp_pids():
@@ -46,22 +40,20 @@ def _hwp_pids():
     return {int(m.group(1)) for m in re.finditer(r'"Hwp\.exe","(\d+)"', out)}
 
 
-_SHARED = None              # 한 파이썬 프로세스 안에서 같이 쓰는 한글 하나
+_SHARED = None
 
 
 def _start():
     import hwp_hidden
     if not hwp_hidden.on_hidden():
-        # 한글을 사람 화면에 띄우지 않는다. COM은 부른 프로세스의 데스크톱에 한글을 띄우므로
-        # 숨긴 데스크톱에서 돌 때만 시작한다. hwp_tool.py는 저절로 옮겨 가고, 스크립트는 hwp_hidden.py로 실행한다.
         raise RuntimeError("한컴 경로는 숨긴 데스크톱에서만 엽니다: python hwp_hidden.py 스크립트.py … 로 실행하세요")
     import pythoncom
     import win32com.client.dynamic
     pythoncom.CoInitialize()
     before = _hwp_pids()
-    clsid = pythoncom.MakeIID("{2291CF00-64A1-4877-A9B4-68CFE89612D6}")   # HWPFrame.HwpObject
+    clsid = pythoncom.MakeIID("{2291CF00-64A1-4877-A9B4-68CFE89612D6}")
     disp = pythoncom.CoCreateInstanceEx(clsid, None, pythoncom.CLSCTX_LOCAL_SERVER, None, (pythoncom.IID_IDispatch,))[0]
-    hwp = win32com.client.dynamic.Dispatch(disp)    # 늦은 바인딩: 이름 대소문자 무시, gen_py 캐시 안 만듦
+    hwp = win32com.client.dynamic.Dispatch(disp)
     pid = None
     try:
         win = hwp.XHwpWindows.Item(0)
@@ -71,7 +63,6 @@ def _start():
     except Exception:
         pass
     if pid is None or pid in before:
-        # 사람이 이미 열어 둔 한글에 붙었으면 그 한글은 건드리지 않고(닫지도 숨기지도 않음) 멈춘다
         del hwp, disp
         raise RuntimeError("새 한글을 띄우지 못하고 이미 열린 한글에 붙었습니다. 그 한글은 건드리지 않고 멈춥니다.")
     try:
@@ -79,10 +70,10 @@ def _start():
     except Exception:
         pass
     try:
-        hwp.RegisterModule("FilePathCheckDLL", "FilePathCheckerModule")   # 파일 열 때 확인 창 안 뜨게
+        hwp.RegisterModule("FilePathCheckDLL", "FilePathCheckerModule")
     except Exception:
         pass
-    hwp.SetMessageBoxMode(0x1 | 0x10 | 0x1000 | 0x10000)   # 대화상자는 확인·예로 자동 진행
+    hwp.SetMessageBoxMode(0x1 | 0x10 | 0x1000 | 0x10000)
     return hwp, pid
 
 
@@ -110,9 +101,6 @@ def close_shared():
 
 
 class Session:
-    """숨긴 데스크톱에서 한글을 띄워 돌려준다(hwp_hidden.py). 같은 파이썬 프로세스 안에서는 한 번 띄운 한글을 다시 쓰고(블록이 끝나면 문서만 닫음),
-    프로세스가 끝날 때 그 한글(창 핸들로 찾은 PID)만 닫는다. 이미 열린 한글·다른 작업의 한글은 건드리지 않는다.
-    reuse=False면 블록마다 새로 띄우고 블록 끝에 닫는다."""
 
     def __init__(self, reuse=True):
         self.reuse = reuse
@@ -122,7 +110,7 @@ class Session:
         if self.reuse:
             if _SHARED is not None:
                 try:
-                    _SHARED[0].XHwpWindows.Count     # 살아 있나
+                    _SHARED[0].XHwpWindows.Count
                 except Exception:
                     _SHARED = None
             if _SHARED is None:
@@ -137,7 +125,7 @@ class Session:
     def __exit__(self, *exc):
         if self.reuse:
             try:
-                self.hwp.Clear(1)            # 문서만 닫고 한글은 다음 작업에 쓴다
+                self.hwp.Clear(1)
             except Exception:
                 close_shared()
         else:
@@ -147,13 +135,11 @@ class Session:
 
 
 class ComDoc:
-    """열린 한글 문서 하나를 고치는 함수 모음. 표 번호·칸 주소는 1부터, 'A1' 방식."""
 
     def __init__(self, hwp):
         self.hwp = hwp
         self._cells = {}
 
-    # ---------- 기본 ----------
     def run(self, *names):
         ok = True
         for n in names:
@@ -161,7 +147,6 @@ class ComDoc:
         return ok
 
     def action(self, name, items=None):
-        """액션 실행. 파라미터셋이 있으면 기본값을 받은 뒤 items(dict, 하위 셋은 dict 중첩)를 덮어쓴다."""
         a = self.hwp.CreateAction(name)
         sid = a.SetID if a is not None else ""
         if not sid:
@@ -186,7 +171,6 @@ class ComDoc:
                 setattr(p, k, v)
 
     def text(self, s):
-        """지금 자리에 글을 넣는다. 줄바꿈은 문단 나눔."""
         for i, part in enumerate(str(s).split("\n")):
             if i:
                 self.run("BreakPara")
@@ -197,20 +181,17 @@ class ComDoc:
         return tuple(self.hwp.GetPos())
 
     def body(self):
-        """본문으로 돌아간다(머리말·각주·표 안에서 나옴)."""
         for _ in range(4):
             if self.hwp.GetPos()[0] == 0:
                 break
             self.run("CloseEx")
         self.run("Cancel")
 
-    # ---------- 찾기·선택 ----------
     def _sel(self):
         r = self.hwp.GetSelectedPos()
         return tuple(r[1:]) if r and r[0] else None
 
     def find(self, text, nth=1, regex=False, match_case=False, from_start=True):
-        """nth번째 찾은 곳을 선택한다. 문서 끝에서 처음으로 돌아오면 멈춘다."""
         if from_start:
             self.body()
             self.run("MoveDocBegin")
@@ -224,12 +205,11 @@ class ComDoc:
                 return False
             if first is None:
                 first = sel
-            elif sel == first:   # 한 바퀴 돎
+            elif sel == first:
                 return False
         return True
 
     def find_all(self, text, regex=False, match_case=False, limit=10000):
-        """찾은 곳마다 선택한 채로 돌려준다(generator). 한 바퀴 돌면 끝."""
         self.body()
         self.run("MoveDocBegin")
         seen = set()
@@ -243,7 +223,6 @@ class ComDoc:
             yield sel
 
     def select_paras(self, a, b=None):
-        """본문 문단 a~b(0부터)를 선택한다."""
         b = a if b is None else b
         self.body()
         if not self.hwp.SetPos(0, a, 0):
@@ -254,7 +233,6 @@ class ComDoc:
         self.run("MoveSelParaEnd")
         return True
 
-    # ---------- 표 ----------
     def tables(self):
         out, c = [], self.hwp.HeadCtrl
         while c:
@@ -264,17 +242,13 @@ class ComDoc:
         return out
 
     def enter_table(self, n):
-        """n번째 표(1부터)의 A1 칸으로 들어가 칸 주소 → 목록 번호 지도를 만든다."""
         tbls = self.tables()
         if not 1 <= n <= len(tbls):
             raise ValueError(f"표 {n}번이 없습니다(표 {len(tbls)}개)")
         self.body()
         me = self._anchor(tbls[n - 1])
-        # 칸마다 목록(list) 번호가 따로 있고 한 표 안에서는 이어진다. 목록 1번부터 훑어 부모 컨트롤이 이 표인 첫 칸을 찾고,
-        # 이어서 이 표의 칸을 모은다(칸 안의 표는 부모가 그 칸 목록에 붙어 있으니 건너뛰고 계속, 다른 표가 나오면 멈춘다).
-        # 앵커로 커서를 옮겨 FindCtrl 하는 방식은 한 문단에 표가 둘 붙어 있으면 뒤 표를 잡는다.
         L = 1
-        while self.hwp.SetPos(L, 0, 0) and self.hwp.GetPos()[0] == L:   # 없는 목록이면 True인 채 목록 0으로 감
+        while self.hwp.SetPos(L, 0, 0) and self.hwp.GetPos()[0] == L:
             pc = self.hwp.ParentCtrl
             if pc is not None and pc.CtrlID == "tbl" and self._anchor(pc) == me:
                 break
@@ -282,7 +256,7 @@ class ComDoc:
         else:
             raise RuntimeError(f"표 {n}번의 칸을 찾지 못했습니다")
         cells, lists = {}, set()
-        while self.hwp.SetPos(L, 0, 0) and self.hwp.GetPos()[0] == L:   # 없는 목록이면 True인 채 목록 0으로 감
+        while self.hwp.SetPos(L, 0, 0) and self.hwp.GetPos()[0] == L:
             pc = self.hwp.ParentCtrl
             anc = self._anchor(pc) if pc is not None else None
             if anc == me:
@@ -317,7 +291,6 @@ class ComDoc:
         self.hwp.SetPos(self._cells[a], 0, 0)
 
     def select_cells(self, rng):
-        """'A1:C2' 칸 블록 선택(한 칸이면 'B2')."""
         a, _, b = rng.upper().partition(":")
         b = b or a
         self.goto_cell(a)
@@ -331,10 +304,7 @@ class ComDoc:
                 self.run("TableLowerCell")
         return True
 
-    # ---------- 자리 잡기 ----------
     def goto(self, o):
-        """글·그림·각주 등을 넣을 자리로 커서를 옮긴다.
-        at: start|end · after: 글 · before: 글 (nth) · table+cell(칸 끝) · para_end: 문단 번호"""
         if "table" in o and "cell" in o:
             self.enter_table(int(o["table"]))
             self.goto_cell(o["cell"])
@@ -362,7 +332,6 @@ class ComDoc:
         return True
 
     def each_target(self, o):
-        """대상마다 선택해 두고 yield. find(+nth) · para:[a,b] · table+cells · all."""
         if "find" in o:
             if "nth" in o:
                 if not self.find(o["find"], nth=int(o["nth"]), regex=o.get("regex", False)):
@@ -393,7 +362,6 @@ class ComDoc:
             raise ValueError("대상이 없습니다(find·para·table+cells·all 중 하나)")
         self.run("Cancel")
 
-    # ---------- 고치기 명령 ----------
     def op(self, o):
         name = o["op"].replace("-", "_").replace(".", "_")
         f = getattr(self, "op_" + name, None)
@@ -402,8 +370,6 @@ class ComDoc:
         return f(o)
 
     def op_action(self, o):
-        """한글 오토메이션 액션 아무거나: {"op":"action","name":"TableCellShadeInc","items":{...}}.
-        대상(find·para·table+cells)이나 자리(after·at…)를 같이 주면 먼저 선택·이동한다."""
         def go():
             ok = self.action(o["name"], o.get("items"))
             if not ok and not o.get("allow_false"):
@@ -424,8 +390,6 @@ class ComDoc:
                  "page_break_before", "keep_with_next", "keep_lines", "widow_orphan", "word_wrap")
 
     def op_p(self, o):
-        """문서 끝에 새 문단을 붙인다. 문단 모양(align·indent_mm…)과 글자 모양(font·size·bold…)을 함께 주고,
-        runs:[{text, bold…}]로 한 문단 안 글자 모양을 나눌 수 있다. 문서가 비어 있으면 첫 문단을 쓴다."""
         self.body()
         self.run("MoveDocEnd")
         if getattr(self, "_used", False) or not self.hwp.IsEmpty:
@@ -454,7 +418,6 @@ class ComDoc:
         return "글 넣음"
 
     def op_page_hide(self, o):
-        """지금 쪽(기본 첫 쪽)에서 머리말·꼬리말·쪽 번호 등을 감춘다(표지용). PageHiding 셋 Fields 비트."""
         if not any(k in o for k in ("after", "before", "para_end", "cell")):
             o = {**o, "at": o.get("at", "start")}
         self.goto(o)
@@ -521,7 +484,7 @@ class ComDoc:
             it["AlignType"] = self.hwp.HAlign(self.ALIGN[o["align"]])
         for k, item in (("left_mm", "LeftMargin"), ("right_mm", "RightMargin"), ("indent_mm", "Indentation")):
             if k in o:
-                it[item] = mm(o[k]) * 2          # 문단 모양 셋의 여백은 HWPUNIT의 2배 값
+                it[item] = mm(o[k]) * 2
         for k, item in (("before_pt", "PrevSpacing"), ("after_pt", "NextSpacing")):
             if k in o:
                 it[item] = int(round(float(o[k]) * PT * 2))
@@ -532,7 +495,7 @@ class ComDoc:
                         ("keep_lines", "KeepLinesTogether"), ("widow_orphan", "WidowOrphan")):
             if k in o:
                 it[item] = int(bool(o[k]))
-        if "word_wrap" in o:          # 한글 줄 나눔: 0 = 어절, 1 = 글자
+        if "word_wrap" in o:
             it["BreakNonLatinWord"] = 0 if o["word_wrap"] == "word" else 1
         return it
 
@@ -573,11 +536,10 @@ class ComDoc:
             n += 1
         return f"{n}곳 목록({kind})"
 
-    # 표
     def op_table_create(self, o):
         self.goto(o)
         if o.get("at", "end") == "end" and not any(k in o for k in ("after", "before", "para_end", "cell")):
-            self.run("BreakPara")    # 끝에 붙일 때는 새 문단에(앞 문단의 글머리표·번호·들여쓰기를 물려받지 않게)
+            self.run("BreakPara")
             self.action("ParagraphShape", {"HeadingType": 0, "LeftMargin": 0, "Indentation": 0, "PrevSpacing": 0,
                                            "NextSpacing": 0, "LineSpacingType": 0, "LineSpacing": 100,
                                            "KeepWithNext": int(bool(o.get("keep_with_next"))),
@@ -588,13 +550,13 @@ class ComDoc:
         before = {self._anchor(t) for t in self.tables()}
         p = self.hwp.HParameterSet.HTableCreation
         self.hwp.HAction.GetDefault("TableCreate", p.HSet)
-        p.Rows, p.Cols, p.WidthType, p.HeightType = rows, cols, 0, 0     # 기본은 단 폭에 맞춤
+        p.Rows, p.Cols, p.WidthType, p.HeightType = rows, cols, 0, 0
         if o.get("col_widths_mm"):
             p.WidthType = 2
             ws = [float(w) for w in o["col_widths_mm"]]
             p.CreateItemArray("ColWidth", cols)
             for i in range(cols):
-                p.ColWidth.SetItem(i, mm(ws[i] if i < len(ws) else ws[-1]) - mm(3.6))   # 칸 안 여백(1.8mm×2) 뺀 값
+                p.ColWidth.SetItem(i, mm(ws[i] if i < len(ws) else ws[-1]) - mm(3.6))
             p.TableProperties.Width = sum(mm(w) for w in ws[:cols])
         if not self.hwp.HAction.Execute("TableCreate", p.HSet):
             raise RuntimeError("표 만들기 실패")
@@ -611,7 +573,7 @@ class ComDoc:
         last = cell_name(cols - 1, rows - 1)
         if look:
             self.op_char({"table": n, "cells": "A1:" + last, **look})
-        if o.get("pad_pt"):        # 칸 글 위아래 간격(줄 높이 넉넉하게)
+        if o.get("pad_pt"):
             self.op_para({"table": n, "cells": "A1:" + last, "before_pt": o["pad_pt"], "after_pt": o["pad_pt"],
                           "line_spacing": o.get("cell_line_spacing", 130)})
         if o.get("align"):
@@ -686,7 +648,7 @@ class ComDoc:
         width = h.HwpLineWidth(o.get("width", "0.12mm"))
         col = color(o.get("color", "#000000"))
         sides = o.get("sides", "all")
-        outer = {"left": ("BorderTypeLeft", "BorderWidthLeft", "BorderCorlorLeft"),   # 한컴 셋 이름의 오타(Corlor) 그대로
+        outer = {"left": ("BorderTypeLeft", "BorderWidthLeft", "BorderCorlorLeft"),
                  "right": ("BorderTypeRight", "BorderWidthRight", "BorderColorRight"),
                  "top": ("BorderTypeTop", "BorderWidthTop", "BorderColorTop"),
                  "bottom": ("BorderTypeBottom", "BorderWidthBottom", "BorderColorBottom")}
@@ -718,7 +680,6 @@ class ComDoc:
             raise RuntimeError("칸 정렬 실패")
         return "칸 정렬 " + o["cells"]
 
-    # 그림·머리말·쪽
     def op_image(self, o):
         path = os.path.abspath(o["path"])
         if not os.path.exists(path):
@@ -798,7 +759,6 @@ class ComDoc:
             raise RuntimeError("쪽 설정 실패")
         return "쪽 설정"
 
-    # 누름틀·각주·바꾸기·합치기
     def op_field(self, o):
         self.goto(o)
         if not self.hwp.CreateField(o.get("help", o["name"]), o.get("memo", ""), o["name"]):
@@ -841,7 +801,6 @@ class ComDoc:
                                        "MatchCase": int(mc), "Direction": self.hwp.FindDir("AllDoc")})
             left = 0 if find in to else sum(1 for _ in self.find_all(find, match_case=mc))
             return f"{total - left}곳 바꿈(남은 {left})"
-        # 한컴 '모두 바꾸기'는 자동화에서 선택 범위를 무시한다(2026-10-16 시험 3가지) → 찾은 곳을 하나씩 골라 바꾼다
         inside = lambda sel: True
         if scope and "table" in scope:
             lists = set(self.enter_table(int(scope["table"])).values())
@@ -886,7 +845,6 @@ class ComDoc:
             raise ValueError("합칠 파일이 없습니다: " + path)
         self.body()
         self.run("MoveDocEnd")
-        # KeepSection=1이면 붙는 문서가 제 구역으로 들어와 새 쪽에서 시작한다 → 'page'에 쪽 나눔을 또 넣으면 빈 쪽이 생김
         self.run({"section": "BreakSection"}.get(o.get("break", "page"), "BreakPara"))
         if not self.action("InsertFile", {"filename": path, "KeepSection": 1, "KeepCharshape": 1, "KeepParashape": 1, "KeepStyle": 1}):
             raise RuntimeError("문서 합치기 실패")

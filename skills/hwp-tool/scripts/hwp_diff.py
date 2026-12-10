@@ -1,9 +1,3 @@
-"""두 문서 글 비교(diff). 문단과 표 칸을 단위로, 빈칸을 뺀 글자로 맞대어 띄어쓰기만 다른 곳은 바뀜으로 세지 않는다.
-
-- 단위: 문단 한 줄, 표 칸 하나(「표2 3행 1칸」). 표 안 변경도 칸 주소로 잡는다.
-- 맞대기: 단위를 빈칸 뺀 글로 먼저 맞추고, 다른 묶음만 빈칸 뺀 글자 단위로 비교한 뒤 바뀐 글자가 걸린 낱말을 원래 모양으로 돌려 보인다.
-- 띄어쓰기만 다른 단위는 「띄어쓰기만」으로 따로 센다(「합의하였다 ↔ 합의 하였다」).
-"""
 import re
 from difflib import SequenceMatcher
 
@@ -11,10 +5,9 @@ _ws = re.compile(r"\s+")
 
 
 def units(blocks):
-    """read 결과 블록 → [(자리, 글)]"""
     out, para, tbl = [], 0, 0
     for kind, value in blocks:
-        if kind in ("header", "footer", "note"):   # 머리말·꼬리말·각주는 그 이름을 자리로
+        if kind in ("header", "footer", "note"):
             name = {"header": "머리말", "footer": "꼬리말"}.get(kind, "각주")
             if str(value[1]).strip():
                 out.append((f"{name} {value[0]}" if kind == "note" else value[0], _ws.sub(" ", value[1]).strip()))
@@ -33,7 +26,6 @@ def units(blocks):
 
 
 def _words(us):
-    """단위 목록 → 낱말 [(자리, 낱말)], 빈칸 뺀 글자열, 글자마다 낱말 번호"""
     words, chars, owner = [], [], []
     for where, text in us:
         for w in text.split():
@@ -66,7 +58,7 @@ def diff(a_blocks, b_blocks):
                 continue
             ga = sorted({oa[k] for k in range(x1, x2)})
             gb = sorted({ob[k] for k in range(y1, y2)})
-            near = lambda o, x: o[min(x, len(o) - 1)] if o else None   # 한쪽이 비면 자리는 이웃 낱말에서
+            near = lambda o, x: o[min(x, len(o) - 1)] if o else None
             pa, pb = (ga[0] if ga else near(oa, x1)), (gb[0] if gb else near(ob, y1))
             changes.append({"앞 자리": wa[pa][0] if pa is not None else "", "뒤 자리": wb[pb][0] if pb is not None else "",
                             "앞": _join(wa[k] for k in ga), "뒤": _join(wb[k] for k in gb)})

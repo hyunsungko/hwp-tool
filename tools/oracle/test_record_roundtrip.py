@@ -1,5 +1,3 @@
-"""코덱 왕복 검사: 태그별 + (71 컨트롤 ID / 72 종류 / 76 개체 종류)별 같음·_rest 크기·실패 예.
-python test_record_roundtrip.py HWP파일들…"""
 import collections
 import glob
 import os
@@ -8,9 +6,9 @@ import sys
 import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir, "skills", "hwp-tool", "scripts"))
-import olefile  # noqa: E402
-import hwp5_records as R  # noqa: E402
-from hwp5_direct import read_records  # noqa: E402
+import olefile
+import hwp5_records as R
+from hwp5_direct import read_records
 
 paths = sorted(p for a in sys.argv[1:] for p in glob.glob(a))
 stat = collections.defaultdict(collections.Counter)

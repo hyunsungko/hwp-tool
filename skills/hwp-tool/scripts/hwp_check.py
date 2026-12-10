@@ -1,4 +1,3 @@
-"""검증 — 쪽 그림(원본·바꾼 뒤 나란히), 한컴으로 다시 열기, HWP↔HWPX 왕복. 모두 한컴오피스가 있어야 한다."""
 import os
 import tempfile
 
@@ -19,8 +18,6 @@ def to_pdf(path, pdf):
 
 
 def render(path, outdir, dpi=80, pages=None, prefix=None):
-    """쪽마다 PNG(한컴 CreatePageImage — 쪽 번호 0부터, bmp로만 저장돼 PNG로 바꾼다).
-    PDF로 그리면 인쇄 설정(모아 찍기 등)을 따라 쪽이 합쳐질 수 있어 쓰지 않는다."""
     from PIL import Image
     os.makedirs(outdir, exist_ok=True)
     prefix = prefix or os.path.splitext(os.path.basename(path))[0]
@@ -41,7 +38,6 @@ def render(path, outdir, dpi=80, pages=None, prefix=None):
 
 
 def compare(a, b, outdir, dpi=70):
-    """두 문서의 쪽 그림을 나란히 붙여 저장하고, 쪽마다 바뀐 화소 비율을 돌려준다."""
     from PIL import Image, ImageChops, ImageDraw
     ra = render(a, os.path.join(outdir, "_a"), dpi, prefix="a")
     rb = render(b, os.path.join(outdir, "_b"), dpi, prefix="b")
@@ -69,7 +65,6 @@ def compare(a, b, outdir, dpi=70):
 
 
 def reopen(path):
-    """한컴으로 다시 열어 쪽수·글자 수·표·누름틀 수를 센다(깨졌으면 예외)."""
     with Session() as hwp:
         _open(hwp, path)
         d = ComDoc(hwp)
@@ -80,7 +75,6 @@ def reopen(path):
 
 
 def roundtrip(path, outdir):
-    """HWP→HWPX→HWP(또는 HWPX→HWP→HWPX)로 저장해 다시 연 결과가 원본과 같은지 본다."""
     os.makedirs(outdir, exist_ok=True)
     stem, ext = os.path.splitext(os.path.basename(path))
     other = ".hwpx" if ext.lower() == ".hwp" else ".hwp"

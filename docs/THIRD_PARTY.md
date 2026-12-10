@@ -8,6 +8,7 @@
 | olefile | HWP(복합 문서 파일) 읽기 | BSD-2-Clause | HWP를 다룰 때 |
 | Pillow | 그림 넣기(크기 읽기), 쪽 그림 비교 | MIT-CMU (HPND) | 그림·비교를 쓸 때 |
 | pywin32 | 윈도에서 HWP 파일 쓰기(구조화 저장소), 한컴 COM | PSF-2.0 | 윈도에서 HWP 쓰기·한컴 경로 |
+| matplotlib | 보고서의 `chart` 블록(막대·꺾은선 그림) | PSF 계열(matplotlib license) | 차트를 쓸 때 |
 | Python 표준 라이브러리 | 전부 | PSF-2.0 | 필수 |
 
 ## 선택: 예비 HWP → HWPX 변환기

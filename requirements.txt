@@ -4,3 +4,4 @@ pillow>=9
 pywin32>=305; sys_platform == "win32"
 pdfplumber>=0.10; sys_platform == "win32"
 pymupdf>=1.23; sys_platform == "win32"
+matplotlib>=3.5

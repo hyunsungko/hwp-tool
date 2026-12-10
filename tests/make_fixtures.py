@@ -1,8 +1,3 @@
-"""Make the test fixtures from made-up text, without Hancom:
-tests/fixtures/sample.hwpx (direct path) and tests/fixtures/sample.hwp (HWPX -> HWP; needs Windows + pywin32).
-
-    python tests/make_fixtures.py
-"""
 import os
 import sys
 import tempfile
@@ -10,7 +5,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, os.pardir, "skills", "hwp-tool", "scripts"))
 
-import hwpx_direct as X  # noqa: E402
+import hwpx_direct as X
 
 OPS = [
     {"op": "p", "text": "예시 문서", "size": 18, "bold": True, "align": "center", "after_pt": 8},

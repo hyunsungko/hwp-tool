@@ -1,13 +1,3 @@
-"""시험지 만들기·점검·고치기 — 양식(설정 파일 forms/*.json)에 문항을 배정해 초안을 만들고, 사람(편집위원)이 한글에서 고친
-편집본을 점검하고, 자동으로 고칠 수 있는 것은 고쳐 다시 조판한다. 사람이 고친 글·순서는 되돌리지 않는다.
-
-  hwp_tool.py exam build 문항.json --form 양식설정.json --template 양식.hwp -o 시험지.hwp
-  hwp_tool.py exam check 시험지.hwp --form 양식설정.json [-o 보고서.md]
-  hwp_tool.py exam fix   편집본.hwp --form 양식설정.json -o 고친본.hwp [--report 보고서.md]
-  hwp_tool.py exam diff  전.hwp 후.hwp --form 양식설정.json [-o 이력.csv]
-
-보고서·이력에는 문항 글을 넣지 않고 번호·위치만 쓴다. 한컴이 필요한 단계(줄 배치 재기·저장)는 숨긴 데스크톱에서만 돈다.
-"""
 import argparse
 import collections
 import copy
@@ -31,7 +21,6 @@ OPEN_OPT = ts.OPEN_OPT
 MM = 283.46
 
 
-# ───────────────────────── 설정 ─────────────────────────
 def load_form(path):
     if not os.path.exists(path) and os.path.exists(os.path.join(HERE, "forms", path)):
         path = os.path.join(HERE, "forms", path)
@@ -41,9 +30,7 @@ def load_form(path):
     return cfg
 
 
-# ───────────────────────── 표 도우미 ─────────────────────────
 def band_text(p):
-    """과목 띠 글: 글상자(사각형) 안 글 + 문단 자체 글(표 안 글은 빼고). 글상자 없는 양식도 띠 문단으로 과목을 나눈다."""
     rects = "".join(x.text or "" for rc in p.iter(HP + "rect") for x in rc.iter(HP + "t"))
     return rects + "".join(t.text or "" for r in p.findall(HP + "run") for t in r.findall(HP + "t"))
 
@@ -73,7 +60,6 @@ def paras_of(tc):
 
 
 def set_text(tc, lines):
-    """칸 글을 lines(문단 목록)로 바꾼다. 첫 문단·첫 글 run의 모양을 쓴다."""
     sub = tc.find(HP + "subList")
     ps = sub.findall(HP + "p")
     proto = ps[0]
@@ -88,16 +74,13 @@ def set_text(tc, lines):
 
 
 def set_cell_text_keep(tc, s):
-    """칸의 첫 문단 글만 s로(글자 모양 유지)."""
     p = paras_of(tc)[0]
     items = explode(p)
     ra = next((i.run for i in items if i.kind == "ch"), items[0].run if items else {"charPrIDRef": "0"})
     implode(p, [Item("ch", ch, ra) for ch in s] or [Item("empty", None, ra)])
 
 
-# ───────────────────────── 문서 안 문항 읽기 ─────────────────────────
 def items_in(d, cfg):
-    """본문 구역의 문항(번호 칸이 '숫자.'인 표). 과목은 쪽 나눔 문단으로 나눈다. 편집본에서도 같은 방법으로 읽는다."""
     sec = d.sections[cfg["본문 구역"]]
     nc, sc, cc = cfg["문항 표"]["번호 칸"], cfg["문항 표"]["문두 칸"], cfg["문항 표"]["내용 칸"]
     out, subj = [], 1
@@ -173,7 +156,6 @@ def box_paras(it):
     return list(it["box"].iter(HP + "p")) if it["box"] is not None else []
 
 
-# ───────────────────────── 글자 모양 ─────────────────────────
 def cp_info(d, cpid):
     cache = d.__dict__.setdefault("_cpinfo", {})
     key = cpid
@@ -196,7 +178,6 @@ def cp_info(d, cpid):
 
 
 def role_paras(it):
-    """역할별 문단: 번호·문두·보기 글·상자 글."""
     out = {"번호": paras_of(it["num_cell"]), "문두": it["stem"], "보기": [], "상자": box_paras(it)}
     t = it["choice"]
     if t is not None:
@@ -211,7 +192,6 @@ def role_paras(it):
 
 
 def role_majority(d, its):
-    """역할마다 가장 많이 쓴 (글꼴, 크기, 자간)과 그 글자 모양 id."""
     cnt = {r: collections.Counter() for r in ("번호", "문두", "보기", "상자")}
     ids = {r: {} for r in cnt}
     for it in its:
@@ -233,7 +213,6 @@ def role_majority(d, its):
     return out
 
 
-# ───────────────────────── 만들기(초안) ─────────────────────────
 def grid(title, heads, cells_, label_row=False):
     span = [len(c) if label_row else 1 for c in cells_]
     n = sum(span)
@@ -283,7 +262,6 @@ def _col_widths(placed, n, width, margins=(141, 85), sizes=(9, 8.5, 8, 7.5)):
 
 
 def make_table(d, spec, width, cp, pp, head_fill="#F2F2F2"):
-    """상자 대신 넣는 자료 표(합친 칸 가능). 칸 글은 가운데 정렬·어절 단위 줄 나눔, 열 너비는 내용에 맞춤."""
     from hwpx_direct import rid
     rows, n = spec["rows"], spec["ncol"]
     taken, placed = set(), []
@@ -331,7 +309,6 @@ def make_table(d, spec, width, cp, pp, head_fill="#F2F2F2"):
 
 
 def _template_parts(d, cfg):
-    """양식에서 문항 원형(글자처럼 취급하는 문항 표 + 그 문단), 세로·가로 보기 표, 「보기」 상자, 과목 띠를 찾는다."""
     sec = d.sections[cfg["본문 구역"]]
     nc = cfg["문항 표"]["번호 칸"]
     vrc, hrc, brc = tuple(cfg["보기 표"]["세로"]), tuple(cfg["보기 표"]["가로"]), tuple(cfg["상자 표"]["크기"])
@@ -359,8 +336,6 @@ def _template_parts(d, cfg):
 
 
 def assemble(template_hwpx, data, cfg, out):
-    """양식(HWPX)에 문항을 배정해 초안을 만든다(조판 전). data = {"과목": [[문항, …], …]}.
-    문항 = {"문두": 글, "상자": [줄…] | null, "표": {"제목", "머리", "칸", "아래 줄"} | null, "보기": [글×4]}"""
     d = Hwpx(template_hwpx)
     sec = d.sections[cfg["본문 구역"]]
     blocks, proto, cv, ch, box = _template_parts(d, cfg)
@@ -482,7 +457,6 @@ def assemble(template_hwpx, data, cfg, out):
     return n
 
 
-# ───────────────────────── 조판 ─────────────────────────
 def set_totals(d, cfg, total):
     pt = cfg["쪽수 표기"]
     n = 0
@@ -500,7 +474,6 @@ def set_totals(d, cfg, total):
 
 
 def typeset(hwp, src, out, cfg, work, note=lambda s: None):
-    """부정어 강조 → 여기까지 내어쓰기 → 낱말 끊김 자간 맞춤 → 내어쓰기 다시 → 단 채우기 → 쪽수 표기. out은 한컴이 저장한 HWPX."""
     res = {}
     d = Hwpx(src)
     its = items_in(d, cfg)
@@ -541,9 +514,7 @@ def save_as(hwp, src, out):
     hwp.Clear(1)
 
 
-# ───────────────────────── 점검 ─────────────────────────
 def where_map(d, cfg):
-    """본문 문단 번호 → (쪽, 단). 쪽은 본문 첫 쪽이 1."""
     sec = d.sections[cfg["본문 구역"]]
     cols = ts.columns(sec, is_item_para(cfg))
     pages = ts.pages_of(cols, cfg["단 수"])
@@ -556,7 +527,6 @@ def where_map(d, cfg):
 
 
 def split_pages(hwp):
-    """한컴 목록을 훑어 문항 표마다 처음·끝 쪽. → {본문 문단 번호: (처음 쪽, 끝 쪽)}"""
     def anchor(ctrl):
         s = ctrl.GetAnchorPos(0)
         return (s.Item("List"), s.Item("Para"), s.Item("Pos"))
@@ -575,7 +545,6 @@ def split_pages(hwp):
 
 
 def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
-    """laid = 한컴이 저장한 HWPX(줄 배치 있음). → 점검 결과 dict(항목 → {통과, 수, 위치[], 자동})"""
     d = Hwpx(laid)
     its = items_in(d, cfg)
     sec = d.sections[cfg["본문 구역"]]
@@ -587,7 +556,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
 
     def put(name, bad, auto, note=""):
         R[name] = {"통과": not bad, "수": len(bad), "위치": bad[:60], "자동 수정": auto, "참고": note}
-    # 1 낱말 끊김
     allp = d.all_paras()
     pos = {p: k for k, p in enumerate(allp)}
     bad = []
@@ -596,7 +564,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
             for x in ts.issues_of(d, q)[1]:
                 bad.append(f"{loc(it)} {'낱말 끊김' if x['kind'] == 'split' else '한두 글자 줄'}")
     put("낱말 끊김·한두 글자 줄", bad, True)
-    # 2 문항 잘림
     bad = []
     for it in its:
         ls = ts.lines_of(it["para"])
@@ -608,7 +575,7 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
         if hwp.Open(os.path.abspath(laid), "", OPEN_OPT):
             sp = split_pages(hwp)
             hwp.Clear(1)
-            off = sum(len(d.sections[k].findall(HP + "p")) for k in range(cfg["본문 구역"]))   # 본문 목록 0은 구역을 이어 센다
+            off = sum(len(d.sections[k].findall(HP + "p")) for k in range(cfg["본문 구역"]))
             by_para = collections.defaultdict(list)
             for k, v in sp.items():
                 if k[0] == 0:
@@ -617,7 +584,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
                 if any(a != b for a, b in by_para.get(off + it["bi"], [])):
                     bad.append(loc(it) + " 쪽에 걸쳐 잘림")
     put("문항 잘림", bad, True)
-    # 3·4 단 아래 여백, 가운데 선
     bad, line_bad = [], []
     for pi, pg in enumerate(pages, 1):
         fulls = []
@@ -630,7 +596,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
             line_bad.append(f"{pi}쪽")
     put("단 아래 빈 여백", bad, True)
     put("가운데 선 쪽 끝까지", line_bad, True)
-    # 5 부정어
     bad = []
     for it in its:
         for p in it["stem"]:
@@ -644,7 +609,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
                     bad.append(loc(it))
                     break
     put("부정어 밑줄·굵게", bad, True)
-    # 6 내어쓰기
     bad = []
     marks = [(it, p, t, n) for it in its for p, t, n in ts.marker_paras(d, box_paras(it))]
     if hwp is not None and with_indent and marks:
@@ -658,7 +622,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
             if abs(a - b) > 20:
                 bad.append(f"{loc(it)} 상자 머리 글 줄")
     put("내어쓰기 시작 칸", bad, True, f"머리 글 문단 {len(marks)}개")
-    # 7 번호
     bad = []
     by = collections.defaultdict(list)
     for it in its:
@@ -673,7 +636,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
             if len(by.get(k, [])) != w:
                 bad.append(f"{k}과목 문항 수 {len(by.get(k, []))}(양식 {w})")
     put("문항 번호(과목별 1번부터·연속)", bad, True)
-    # 8 보기
     bad = []
     marks_ok = cfg["보기 기호"]
     for it in its:
@@ -685,7 +647,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
         elif any(not t for _, t in ch):
             bad.append(f"{loc(it)} 빈 보기")
     put("보기 ①~④ 개수·순서", bad, False)
-    # 9 쪽수 표기
     bad = []
     body_pages = pages_total - cfg["쪽수 표기"]["본문 밖 쪽"] if pages_total else len(pages)
     pt = cfg["쪽수 표기"]
@@ -701,7 +662,6 @@ def check_laid(hwp, laid, cfg, work, with_indent=True, pages_total=None):
                 if m and int(m.group(1)) != body_pages:
                     bad.append(f"쪽 아래 / {m.group(1)}(본문 {body_pages}쪽)")
     put("표지·쪽 아래 쪽수", sorted(set(bad)), True)
-    # 10 글꼴·크기
     maj = role_majority(d, its)
     bad = []
     for it in its:
@@ -749,10 +709,7 @@ def report_md(title, R, extra=None):
     return "\n".join(lines) + "\n"
 
 
-# ───────────────────────── 고치기 ─────────────────────────
 def normalize(d, cfg):
-    """사람이 고친 글·순서는 그대로 두고, 조판 값만 깨끗이 되돌린다: 번호(과목별 1부터), 문항 간격·단 나눔,
-    문항 안 자간(역할 기본값), 글꼴·크기(역할 다수값), 문항 표 쪽 나눔 금지. → 한 일 목록"""
     its = items_in(d, cfg)
     done = collections.Counter()
     by = collections.defaultdict(list)
@@ -808,7 +765,6 @@ def normalize(d, cfg):
 
 
 def to_laid(hwp, src, work, name):
-    """한컴으로 열어 HWPX로 다시 저장(줄 배치 채움). → (경로, 쪽수)"""
     out = os.path.join(work, name)
     return out, ts.relayout(hwp, src, out)
 
@@ -883,7 +839,6 @@ def cmd_build(a, cfg):
     return 0
 
 
-# ───────────────────────── 편집 전·후 비교 ─────────────────────────
 def snapshot(d, cfg):
     out = []
     for it in items_in(d, cfg):
@@ -897,7 +852,6 @@ def snapshot(d, cfg):
 
 
 def diff_items(A, B):
-    """편집 전 A·후 B 문항 목록 → [(후 위치, 종류, 전 위치)]. 같은 문항은 문두·보기로 짝짓는다."""
     key = lambda x: (x["stem"], tuple(x["choices"]))
     used, pairs = set(), {}
     for j, b in enumerate(B):
@@ -925,7 +879,6 @@ def diff_items(A, B):
             pairs[j] = (bi, kinds)
     rows = []
     seq = [pairs[j][0] for j in sorted(pairs)]
-    # 순서: 짝지은 전 번호의 가장 긴 증가 부분열에 없는 것은 옮겨진 것
     lis_keep = _lis(seq)
     for j, b in enumerate(B):
         if j not in pairs:

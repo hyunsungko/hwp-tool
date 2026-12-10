@@ -1,13 +1,8 @@
-"""read의 문단 번호·글머리표·글자 겹치기·머리말·꼬리말·각주 회귀 시험(0.1.5). python test_read_heads.py
-
-- heads_notes.hwp(.hwpx): 한글로 만든 1쪽. 자동 번호 3줄, 머리말·꼬리말, 「물 주기」 뒤 각주 1개. .hwpx는 한글이 저장한 것.
-- bullets.hwp: hwp-tool로 만든 글머리표 3줄(한글 기본 글머리표 = Wingdings 글자).
-"""
 import os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hwp_tool  # noqa: E402
-from lxml import etree  # noqa: E402
+import hwp_tool
+from lxml import etree
 
 DATA = os.path.join(HERE, "data")
 NS = 'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"'
@@ -42,11 +37,9 @@ def main():
     code, md = run("read", os.path.join(DATA, "bullets.hwp"), "--engine", "direct")
     check("글머리표(Wingdings l)는 ●", "● 예산 3,200만원 승인" in md and "" not in md, md)
 
-    # 글자 겹치기: 글이 composeText 속성에만 있다(공고문의 ①②③)
     p = etree.fromstring(f'<hp:p {NS} paraPrIDRef="0"><hp:run><hp:t> </hp:t><hp:compose composeText="①"/><hp:t> 본문</hp:t></hp:run></hp:p>')
     check("글자 겹치기 글", hwp_tool.hwpx_para(p)[0] == ("p", " ① 본문"))
 
-    # 번호 모양과 수준: 2수준이 오면 3수준은 다시 시작, 「^1.^2」처럼 윗수준 번호도 쓴다
     head = etree.fromstring(
         f'<hh:head {NS}><hh:numbering id="1">'
         '<hh:paraHead level="1" start="1" numFormat="CIRCLED_DIGIT">^1</hh:paraHead>'

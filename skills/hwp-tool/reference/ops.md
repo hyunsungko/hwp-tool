@@ -26,7 +26,7 @@
 | `replace` | `find` `to`, `regex`, `match_case`, `scope`: `{"table":n}`·`{"para":[a,b]}`·`{"after":"글","before":"글"}` | 찾아 바꾸기(범위 지정) |
 | `delete` | 대상 | 글 지우기(표·그림 같은 개체는 남김) |
 | `page_break` | 자리, `section`: true면 구역 나누기 | 쪽 나누기 |
-| `table.create` | 자리, `data`(2차원) 또는 `rows`·`cols`, `col_widths_mm`, `font` `size` `color` `bold`, `header`(머리줄 굵게·가운데·음영) `header_fill`, `align`, `pad_pt`(칸 위아래 여백), `word_wrap`(칸 글 한글 줄 나눔 `word`·`char`), `keep_with_next`, `table_align` | 표 만들기 |
+| `table.create` | 자리, `data`(2차원) 또는 `rows`·`cols`, `col_widths_mm`, `font` `size` `color` `bold`, `header`(머리줄 굵게·가운데·음영) `header_fill`, `header_rows`(머리줄 줄 수, 2단 머리줄이면 2 — 쪽을 넘으면 그 줄들을 되풀이), `ratio`(장평 %), `cell_margin_mm`(셀 안 좌우 여백, 기본 1.8), `cell_margin_v_mm`(셀 안 위아래 여백), `out_margin_mm`(표 바깥 여백 `{left,right,top,bottom}`), `inline`(true=글자처럼 놓여 쪽을 넘지 않고 통째로 옮김, false=떠 있는 표), `split`(`inline: false`일 때 쪽 넘김: `CELL` 셀 단위로 나눔, `TABLE` 표 단위, `NONE` 나누지 않음), `align`, `pad_pt`(셀 위아래 여백), `word_wrap`(셀 글 한글 줄 나눔 `word`·`char`), `keep_with_next`, `table_align` | 표 만들기 |
 | `table.insert_row` / `table.insert_col` | `table`, `cell`, `where`(above·below / left·right), `count` | 줄·칸 넣기 |
 | `table.delete_row` / `table.delete_col` | `table`, `cell` | 줄·칸 지우기 |
 | `table.merge` | `table`, `cells` | 칸 합치기 |
@@ -45,6 +45,8 @@
 | `footnote` / `endnote` | 자리, `text` | 각주·미주 |
 | `merge` | `file`, `break`(page·section·para) | 다른 문서를 끝에 합치기(붙는 문서의 구역 설정 유지) |
 | `action` | `name`, `items`(파라미터셋 항목, 하위 셋은 dict), 대상이나 자리 | **한컴 경로 전용.** 한글 오토메이션 액션 아무거나. 이름·파라미터셋은 한컴이 공개한 액션 테이블 문서 |
+
+`form-map`·`form-fill`은 위 ops를 만들어 주는 단축 명령이다(SKILL.md 「양식 채우기」): 라벨·머리 이름을 `table.cell_text`·`table.insert_row`·`fill`·`replace`로 바꾼다.
 
 ## 단위
 글자 크기는 pt, 여백·너비는 mm, 문단 위아래 간격은 pt, 줄 간격은 %. 색은 `"#RRGGBB"`.
