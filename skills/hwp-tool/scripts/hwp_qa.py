@@ -6,6 +6,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXE = os.path.join(HERE, "bin", "hwp-check.exe" if os.name == "nt" else "hwp-check")
 CUT_AS_ERROR = False
+LAYOUT_FROM = os.environ.get("HWP_QA_LAYOUT", "hwpx")
 XML_CHECKS = ["leftover", "default_font", "wide", "unstyled", "totals", "contrast"]
 PAGE_CHECKS = ["pages", "table_pages", "word_cut"]
 
@@ -19,7 +20,7 @@ def _hwpx(path):
     return path
 
 
-def run_exe(hwpx, strict=True, layout=None, relaid=None, only=None, skip=None):
+def run_exe(hwpx, strict=True, layout=None, relaid=None, only=None, skip=None, pages=None):
     if not os.path.exists(EXE):
         return [{"수준": "경고", "종류": "검수 못 함", "내용": f"검사 프로그램이 없음({EXE}) — rs/hwp-check를 빌드해 bin에 두세요"}]
     args = [EXE, hwpx]
@@ -31,6 +32,8 @@ def run_exe(hwpx, strict=True, layout=None, relaid=None, only=None, skip=None):
         args += ["--layout", tmp]
     if relaid:
         args += ["--relaid", relaid]
+    if pages and layout is None and relaid:
+        args += ["--layout-from", "hwpx", "--pages", str(pages)]
     if not strict:
         args.append("--lenient")
     if CUT_AS_ERROR:
@@ -87,12 +90,59 @@ def export_open(hwp, path):
         return
     base = os.path.join(_workdir(), k)
     n = hwp.PageCount
-    with hwp_timing.stage("PDF 내보내기"):
-        ok = hwp.SaveAs(base + ".pdf", "PDF", "")
     relaid = base + ".hwpx"
     if not hwp.SaveAs(relaid, "HWPX", ""):
         relaid = None
+    ok = False
+    if LAYOUT_FROM != "hwpx" or not relaid or _multicol(relaid):
+        with hwp_timing.stage("PDF 내보내기"):
+            ok = hwp.SaveAs(base + ".pdf", "PDF", "")
     _LAID[k] = (n, base + ".pdf" if ok else None, relaid)
+
+
+def map_lines(hwpx, n):
+    fd, out = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    try:
+        r = subprocess.run([EXE, hwpx, "--relaid", hwpx, "--layout-from", "hwpx", "--pages", str(n), "--only", "pages"],
+                           capture_output=True, timeout=120, env=dict(os.environ, HWP_CHECK_MAP_OUT=out))
+        if r.returncode or not os.path.getsize(out):
+            return None
+        with open(out, encoding="utf-8") as f:
+            pages = json.load(f)["pages"]
+    finally:
+        os.remove(out)
+    texts = []
+    for pg in pages:
+        lines = {}
+        for c in pg["chars"]:
+            lines.setdefault(round(c[3] / 3), []).append(c)
+        texts.append(["".join(c[0] for c in sorted(lines[k], key=lambda c: c[1])) for k in sorted(lines)])
+    return texts
+
+
+def laid_texts(path):
+    if LAYOUT_FROM != "hwpx":
+        return None
+    from hwp_com import Session
+    import hwp_check
+    with tempfile.TemporaryDirectory() as td:
+        laid = os.path.join(td, "doc.hwpx")
+        with Session() as hwp:
+            hwp_check._open(hwp, path)
+            n = hwp.PageCount
+            if not hwp.SaveAs(laid, "HWPX", ""):
+                return None
+        if _multicol(laid):
+            return None
+        return map_lines(laid, n)
+
+
+def _multicol(hwpx):
+    import re
+    import zipfile
+    with zipfile.ZipFile(hwpx) as z:
+        return any(re.search(rb'colCount="([2-9]|\d\d)"', z.read(f)) for f in z.namelist() if f.startswith("Contents/section"))
 
 
 def _laid(path):
@@ -130,7 +180,7 @@ def _images(path, folder, pdf, n, dpi):
             hwp_check._open(hwp, path)
             for i in range(n):
                 bmp = os.path.join(td, f"{i}.bmp")
-                if hwp.CreatePageImage(bmp, i, dpi, 24, "bmp"):
+                if hwp.CreatePageImage(bmp, i, int(dpi * 1.4), 24, "bmp"):
                     p = os.path.join(folder, f"{stem}_p{i + 1:03d}.png")
                     with Image.open(bmp) as im:
                         im.save(p)
@@ -161,6 +211,8 @@ def page_checks(path, folder, dpi=70):
     import hwp_timing
     k, (n, pdf, relaid) = _laid(path)
     imgs = _images(path, folder, pdf, n, dpi) if folder else []
+    if LAYOUT_FROM == "hwpx" and relaid and not pdf:
+        return n, imgs, None, relaid, []
     if k not in _DONE:
         with hwp_timing.stage("PDF 읽기"):
             _DONE[k] = layout_of(pdf, n)
@@ -173,7 +225,7 @@ def inspect(path, folder=None, strict=True, pages=True, images=True):
     import hwp_timing
     hwpx = _hwpx(path)
     rep = {"문제": [], "쪽수": None, "쪽 그림": []}
-    layout = relaid = None
+    layout = relaid = n = None
     if pages and hwp_tool.hancom_installed():
         folder = (folder or os.path.join(tempfile.gettempdir(), "hwp-tool-검수",
                                          os.path.splitext(os.path.basename(path))[0])) if images else None
@@ -186,10 +238,10 @@ def inspect(path, folder=None, strict=True, pages=True, images=True):
         rep["문제"] += warn
     elif pages:
         rep["문제"].append({"수준": "경고", "종류": "검수 못 함", "내용": "한컴이 없어 쪽 그림 검사(빈 쪽·쪽 끝 제목·넘친 글)를 못 함"})
-    ck = (_key(hwpx), strict, layout is not None)
+    ck = (_key(hwpx), strict, layout is not None, relaid is not None)
     if ck not in _FOUND:
         with hwp_timing.stage("검사"):
-            _FOUND[ck] = run_exe(hwpx, strict, layout, relaid)
+            _FOUND[ck] = run_exe(hwpx, strict, layout, relaid, pages=n if LAYOUT_FROM == "hwpx" else None)
     found = [dict(q) for q in _FOUND[ck]]
     for q in found:
         q.pop("검사", None)

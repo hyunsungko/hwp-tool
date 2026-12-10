@@ -1,6 +1,8 @@
 mod dom;
 mod doc;
 mod ops;
+mod pyre;
+mod merge;
 mod val;
 
 use std::io::Write;

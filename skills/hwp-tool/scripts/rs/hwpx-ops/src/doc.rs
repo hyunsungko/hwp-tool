@@ -333,10 +333,7 @@ impl Doc {
         Ok(el)
     }
 
-    fn add(&mut self, listname: &str, el: Id) -> R<()> {
-        for x in self.dom.iter(el) {
-            self.dom.n[x].auto_ns = false;
-        }
+    pub fn add(&mut self, listname: &str, el: Id) -> R<()> {
         let lst = self.reflist(listname)?;
         self.dom.append(lst, el);
         let n = self.dom.n[lst].children.len().to_string();
@@ -567,16 +564,12 @@ impl Doc {
         let edges = edges.to_vec();
         let mut change = move |d: &mut Doc, el: Id| -> R<()> {
             if let Some(f) = &fill {
-                let mut hc_scope = false;
                 if let Some(fb) = d.dom.find(el, "hc:fillBrush") {
-                    hc_scope = !d.dom.n[fb].auto_ns;
                     d.dom.detach(fb);
                 }
                 if let Some(c) = f {
                     let fb = d.dom.sub(el, "hc:fillBrush", &[]);
-                    let wb = d.dom.sub(fb, "hc:winBrush", &[("faceColor", c), ("hatchColor", "#999999"), ("alpha", "0")]);
-                    d.dom.n[fb].auto_ns = !hc_scope;
-                    d.dom.n[wb].auto_ns = !hc_scope;
+                    d.dom.sub(fb, "hc:winBrush", &[("faceColor", c), ("hatchColor", "#999999"), ("alpha", "0")]);
                 }
             }
             for (side, (t, w, c)) in &edges {
@@ -588,6 +581,44 @@ impl Doc {
             Ok(())
         };
         self.derive("borderFills", base_id, &mut change)
+    }
+
+    pub fn ensure_list(&mut self, kind: &str) -> R<String> {
+        if kind == "bullet" {
+            let lst = self.reflist("bullets")?;
+            if let Some(&b) = self.dom.n[lst].children.first() {
+                return Ok(self.dom.get(b, "id").ok_or("미지원: id 없는 bullet")?.to_string());
+            }
+            let b = self.dom.sub(lst, "hh:bullet", &[("id", "1"), ("char", "\u{f06c}"), ("useImage", "0")]);
+            self.dom.sub(b, "hh:paraHead", &[("level", "0"), ("align", "LEFT"), ("useInstWidth", "0"), ("autoIndent", "1"), ("widthAdjust", "0"), ("textOffsetType", "PERCENT"), ("textOffset", "50"), ("numFormat", "DIGIT"), ("charPrIDRef", "4294967295"), ("checkable", "0")]);
+            let n = self.dom.n[lst].children.len().to_string();
+            self.dom.set(lst, "itemCnt", &n);
+            return Ok("1".into());
+        }
+        let lst = self.reflist("numberings")?;
+        let kids = self.dom.n[lst].children.clone();
+        let mut mx: i64 = 0;
+        for &n in &kids {
+            let heads = self.dom.findall(n, "hh:paraHead");
+            if let Some(&h) = heads.first() {
+                if self.dom.n[h].text.as_deref().unwrap_or("") == "^1." {
+                    return Ok(self.dom.get(n, "id").ok_or("미지원: id 없는 numbering")?.to_string());
+                }
+            }
+            mx = mx.max(self.dom.get(n, "id").unwrap_or("").trim().parse::<i64>().map_err(|_| "미지원: numbering id")?);
+        }
+        let nid = (mx + 1).to_string();
+        let n = self.dom.sub(lst, "hh:numbering", &[("id", &nid), ("start", "0")]);
+        let fmts: [(&str, Option<&str>); 10] = [("DIGIT", Some("^1.")), ("HANGUL_SYLLABLE", Some("^2.")), ("DIGIT", Some("^3)")), ("HANGUL_SYLLABLE", Some("^4)")), ("DIGIT", Some("(^5)")), ("HANGUL_SYLLABLE", Some("(^6)")), ("CIRCLED_DIGIT", Some("^7")), ("CIRCLED_HANGUL_SYLLABLE", Some("^8")), ("DIGIT", None), ("DIGIT", None)];
+        for (i, (fmt, txt)) in fmts.iter().enumerate() {
+            let lv = i + 1;
+            let lvs = lv.to_string();
+            let h = self.dom.sub(n, "hh:paraHead", &[("start", "1"), ("level", &lvs), ("align", "LEFT"), ("useInstWidth", "1"), ("autoIndent", "1"), ("widthAdjust", "0"), ("textOffsetType", "PERCENT"), ("textOffset", "50"), ("numFormat", fmt), ("charPrIDRef", "4294967295"), ("checkable", if lv == 7 || lv == 8 { "1" } else { "0" })]);
+            self.dom.n[h].text = txt.map(|x| x.to_string());
+        }
+        let c = self.dom.n[lst].children.len().to_string();
+        self.dom.set(lst, "itemCnt", &c);
+        Ok(nid)
     }
 
     pub fn style_by(&mut self, name: Option<&str>, eng: Option<&str>) -> R<Option<Id>> {

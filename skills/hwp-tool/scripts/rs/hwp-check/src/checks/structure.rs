@@ -1,4 +1,4 @@
-use super::{cap, found, q, readable, Finding, Opts};
+use super::{cap, found, q, Finding, Opts};
 use crate::model::{cell_name, mm, Doc, Kind, Table, MM};
 
 fn tf(kind: &str, t: &Table, r: Option<u32>, c: Option<u32>, text: String) -> Finding {
@@ -39,7 +39,14 @@ pub fn nested(d: &Doc, _: &Opts) -> Vec<Finding> {
 pub fn narrow(d: &Doc, _: &Opts) -> Vec<Finding> {
     let mut out = Vec::new();
     for t in &d.tables {
-        let bad: Vec<_> = t.cells.iter().filter(|c| !c.text.trim().is_empty() && c.w > 0 && c.w < mm(6.0)).collect();
+        let bad: Vec<_> = t
+            .cells
+            .iter()
+            .filter(|c| {
+                let s = c.text.trim();
+                s.chars().any(|ch| ch.is_alphanumeric()) && c.w > 0 && c.w < mm(6.0) && !(s.chars().count() == 1 && c.w >= mm(3.5))
+            })
+            .collect();
         if let Some(c) = bad.first() {
             out.push(tf(
                 "좁은 셀",
@@ -262,6 +269,9 @@ pub fn lines(d: &Doc, _: &Opts) -> Vec<Finding> {
     out
 }
 
+static SIGN: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"년\s+월|월\s+일|\d+\s*년\s+\d+\s*월|\(인\)|\(서명|서명\)|직인|귀하|귀중|(작성자|신청인|제출인|대표자|위원)\s*[:：]?").unwrap());
+
 fn between_empty(d: &Doc, a: usize, b: usize) -> bool {
     d.paras.iter().filter(|p| p.kind == Kind::Body && p.top > a && p.top < b).all(|p| p.text.trim().is_empty())
 }
@@ -269,7 +279,7 @@ fn between_empty(d: &Doc, a: usize, b: usize) -> bool {
 pub fn blank(d: &Doc, _: &Opts) -> Vec<Finding> {
     let mut out = Vec::new();
     let body: Vec<_> = d.paras.iter().filter(|p| p.kind == Kind::Body).collect();
-    let mut i = 0;
+    let mut i = body.iter().position(|p| !p.text.trim().is_empty() || p.has_obj).unwrap_or(body.len());
     while i < body.len() {
         let mut j = i;
         while j < body.len() && body[j].text.trim().is_empty() && !body[j].has_obj {
@@ -286,7 +296,7 @@ pub fn blank(d: &Doc, _: &Opts) -> Vec<Finding> {
         i = j.max(i + 1);
     }
     let mut sp = Vec::new();
-    for p in d.paras.iter().filter(|p| readable(p)) {
+    for p in d.paras.iter().filter(|p| p.kind == Kind::Body && !SIGN.is_match(&p.text)) {
         let cs: Vec<char> = p.text.chars().collect();
         let mut k = 0;
         while k < cs.len() {

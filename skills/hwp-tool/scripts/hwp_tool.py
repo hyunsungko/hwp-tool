@@ -915,7 +915,8 @@ def fill_toc(a, src):
     from hwp_com import Session
     import hwp_typeset as ts
     entries = md_write.toc_entries(src, a.report_cli, os.path.dirname(os.path.abspath(a.file)))
-    texts = page_texts(a.output)
+    import hwp_qa
+    texts = hwp_qa.laid_texts(a.output) or page_texts(a.output)
     nums = md_write.toc_numbers(entries, texts) if texts else None
     ops = md_write.toc_fill_ops(X.Hwpx(a.output), entries, nums) if nums else None
     if not ops:

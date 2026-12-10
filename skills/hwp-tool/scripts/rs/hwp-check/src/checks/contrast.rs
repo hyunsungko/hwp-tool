@@ -110,13 +110,14 @@ pub fn contrast_checks(d: &Doc, o: &Opts) -> Vec<Finding> {
                     Some(s) if s != "#FFFFFF" => Some(Fill::Color(s.clone())),
                     _ => back.clone(),
                 };
+                let unknown = bg == Some(Fill::Unknown);
                 let bg = if bg == Some(Fill::Unknown) { None } else { bg };
                 let bgs: Vec<String> = match bg {
                     Some(Fill::Colors(v)) => v,
                     Some(Fill::Color(c)) => vec![c],
                     _ => vec!["#FFFFFF".into()],
                 };
-                if let Some(col) = &col {
+                if let Some(col) = col.as_ref().filter(|c| !(unknown && lum(c) > 0.6)) {
                     let ratio = bgs.iter().map(|b| contrast(col, b)).fold(f64::INFINITY, f64::min);
                     if ratio < 3.0 {
                         let k = (loc.map(|l| l.0), col.clone(), bgs.clone());

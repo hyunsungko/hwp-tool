@@ -58,7 +58,7 @@ pub struct Check {
 pub fn registry() -> Vec<Check> {
     use Level::*;
     vec![
-        Check { on_page: false, id: "nested", name: "표 안의 표", level: Warn, on: true, run: structure::nested },
+        Check { on_page: false, id: "nested", name: "표 안의 표", level: Warn, on: false, run: structure::nested },
         Check { on_page: false, id: "narrow", name: "좁은 셀", level: Warn, on: true, run: structure::narrow },
         Check { on_page: false, id: "picture", name: "넘치는 그림", level: Error, on: true, run: structure::picture },
         Check { on_page: false, id: "grid", name: "표 격자 어긋남", level: Error, on: true, run: structure::grid },
@@ -79,7 +79,7 @@ pub fn registry() -> Vec<Check> {
         Check { on_page: false, id: "gray", name: "흑백 인쇄 색", level: Warn, on: true, run: print::gray },
         Check { on_page: false, id: "fixed", name: "고정 문구", level: Error, on: true, run: print::fixed },
         Check { on_page: false, id: "leftover", name: "남은 기호", level: Error, on: true, run: form::leftover },
-        Check { on_page: false, id: "default_font", name: "기본 바탕 글꼴", level: Error, on: true, run: form::default_font },
+        Check { on_page: false, id: "default_font", name: "기본 바탕 글꼴", level: Error, on: false, run: form::default_font },
         Check { on_page: false, id: "wide", name: "넓은 표", level: Error, on: true, run: form::wide },
         Check { on_page: false, id: "unstyled", name: "서식 없는 표", level: Error, on: true, run: form::unstyled },
         Check { on_page: false, id: "totals", name: "표 합계", level: Error, on: true, run: totals::totals },

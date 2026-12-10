@@ -11,7 +11,6 @@ pub struct Node {
     pub tail: Option<String>,
     pub children: Vec<Id>,
     pub parent: Option<Id>,
-    pub auto_ns: bool,
 }
 
 #[derive(Default)]
@@ -73,6 +72,13 @@ fn esc_text(s: &str, out: &mut String) {
     }
 }
 
+fn sig(s: Option<&str>) -> &str {
+    match s {
+        Some(t) if !t.trim().is_empty() => t,
+        _ => "",
+    }
+}
+
 fn esc_attr(s: &str, out: &mut String) {
     for c in s.chars() {
         match c {
@@ -97,7 +103,6 @@ impl Dom {
             tail: None,
             children: vec![],
             parent: None,
-            auto_ns: false,
         });
         self.n.len() - 1
     }
@@ -237,10 +242,9 @@ impl Dom {
 
     pub fn canon(&self, id: Id, root: bool, out: &mut String) {
         let nd = &self.n[id];
-        let name = if nd.auto_ns { format!("ns0:{}", self.local(id)) } else { nd.name.clone() };
         out.push('<');
-        out.push_str(&name);
-        let mut attrs: Vec<&(String, String)> = nd.attrs.iter().filter(|(k, _)| !(root && k == "id") && !k.starts_with("xmlns")).collect();
+        out.push_str(&nd.name);
+        let mut attrs: Vec<&(String, String)> = nd.attrs.iter().filter(|(k, _)| !(root && k == "id") && !(k == "xmlns" || k.starts_with("xmlns:"))).collect();
         attrs.sort_by(|a, b| a.0.cmp(&b.0));
         for (k, v) in attrs {
             out.push(' ');
@@ -250,13 +254,13 @@ impl Dom {
             out.push('"');
         }
         out.push('>');
-        esc_text(nd.text.as_deref().unwrap_or(""), out);
+        esc_text(sig(nd.text.as_deref()), out);
         for &c in &nd.children {
             self.canon(c, false, out);
-            esc_text(self.n[c].tail.as_deref().unwrap_or(""), out);
+            esc_text(sig(self.n[c].tail.as_deref()), out);
         }
         out.push_str("</");
-        out.push_str(&name);
+        out.push_str(&nd.name);
         out.push('>');
     }
 

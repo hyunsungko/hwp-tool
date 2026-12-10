@@ -14,7 +14,7 @@ fn allowed(op: &str) -> Option<Vec<&'static str>> {
     match op {
         "page" => v.extend(["paper", "width_mm", "height_mm", "landscape", "margins_mm", "footnote_place"]),
         "p" => {
-            v.extend(["style", "text", "runs", "tabs", "tab_right"]);
+            v.extend(["style", "text", "runs", "tabs", "tab_right", "columns"]);
             v.extend(CHAR_KEYS);
             v.extend(PARA_KEYS);
         }
@@ -27,6 +27,8 @@ fn allowed(op: &str) -> Option<Vec<&'static str>> {
         "table.fill" => v.extend(["table", "cells", "color"]),
         "table.align" => v.extend(["table", "cells", "h", "v"]),
         "table.merge" => v.extend(["table", "cells"]),
+        "table.split" => v.extend(["table", "cell", "rows", "cols"]),
+        "merge" => v.extend(["file", "break"]),
         "char" => {
             v.extend(TARGET);
             v.extend(CHAR_KEYS);
@@ -38,7 +40,7 @@ fn allowed(op: &str) -> Option<Vec<&'static str>> {
             v.extend(["regex", "tabs", "tab_right"]);
         }
         "image" => {
-            v.extend(["path", "width_mm", "height_mm", "float"]);
+            v.extend(["path", "width_mm", "height_mm", "float", "over", "dx_mm", "dy_mm"]);
             v.extend(POINT);
         }
         "page_number" => v.extend(["pos", "format", "side"]),
@@ -56,6 +58,14 @@ fn allowed(op: &str) -> Option<Vec<&'static str>> {
         }
         "page_break" => v.extend(POINT),
         "fill" => v.push("fields"),
+        "list" => {
+            v.extend(["type", "regex"]);
+            v.extend(TARGET);
+        }
+        "field" => {
+            v.extend(["name", "help", "text"]);
+            v.extend(POINT);
+        }
         "style" => {
             v.push("name");
             v.extend(TARGET);
@@ -90,15 +100,9 @@ pub fn parse_all(list: &[Value]) -> R<Vec<(String, Map<String, Value>)>> {
                 return Err(format!("미지원: {name} 의 키 {k}"));
             }
         }
-        if m.get("regex").map(truthy).unwrap_or(false) {
-            return Err(format!("미지원: {name} 의 regex"));
-        }
         if norm == "replace" {
             if !m.get("find").map(|x| x.is_string()).unwrap_or(false) || !m.get("to").map(|x| x.is_string()).unwrap_or(true) {
                 return Err("미지원: replace find·to 형식".into());
-            }
-            if !m.get("match_case").map(truthy).unwrap_or(true) {
-                return Err("미지원: replace match_case".into());
             }
             match m.get("scope") {
                 None | Some(Value::Null) => {}
@@ -124,8 +128,8 @@ pub fn parse_all(list: &[Value]) -> R<Vec<(String, Map<String, Value>)>> {
         }
         if norm == "fill" {
             let f = m.get("fields").and_then(|x| x.as_object()).ok_or("미지원: fill fields 형식")?;
-            if f.len() > 1 || f.values().any(|v| !(v.is_string() || v.is_i64())) {
-                return Err("미지원: fill 여러 누름틀·값 형식".into());
+            if f.values().any(|v| v.is_array() || v.is_object()) {
+                return Err("미지원: fill 값 형식".into());
             }
         }
         if norm == "style" && !m.get("name").map(|x| x.is_string()).unwrap_or(false) {
@@ -138,6 +142,11 @@ pub fn parse_all(list: &[Value]) -> R<Vec<(String, Map<String, Value>)>> {
             return Err("미지원: image path".into());
         }
         if norm == "p" {
+            match m.get("columns") {
+                Some(Value::Array(_)) | Some(Value::String(_)) => return Err("미지원: p columns 형식".into()),
+                Some(Value::Object(c)) if c.values().any(|v| v.is_array() || v.is_object() || v.is_string()) => return Err("미지원: p columns 값 형식".into()),
+                _ => {}
+            }
             if let Some(Value::Array(rs)) = m.get("runs") {
                 for r in rs {
                     let r = r.as_object().ok_or("미지원: runs 항목")?;
@@ -529,6 +538,81 @@ impl Table {
         self.reload(d)
     }
 
+    fn split(&mut self, d: &mut Doc, rf: &str, rows: i64, cols: i64) -> R<()> {
+        let xi = self.at(rf)?;
+        let (xc, xr) = (self.cells[xi].c, self.cells[xi].r);
+        if rows != 1 && cols != 1 {
+            self.split(d, rf, 1, cols)?;
+            for k in 0..cols {
+                self.split(d, &cell_name(xc + k, xr), rows, 1)?;
+            }
+            return Ok(());
+        }
+        if cols > 1 {
+            let extra = (cols - self.cells[xi].cs).max(0);
+            if extra > 0 {
+                let at = xc + self.cells[xi].cs;
+                for (j, y) in self.cells.iter_mut().enumerate() {
+                    if j == xi {
+                        continue;
+                    }
+                    if y.c < at && at <= y.c + y.cs {
+                        y.cs += extra;
+                    } else if y.c >= at {
+                        y.c += extra;
+                    }
+                }
+                self.cols += extra;
+            }
+            let (total, n) = (self.cells[xi].w, cols);
+            let base_cs = self.cells[xi].cs + extra;
+            let spans: Vec<i64> = (0..n).map(|k| base_cs.div_euclid(n) + if k < base_cs.rem_euclid(n) { 1 } else { 0 }).collect();
+            self.cells[xi].cs = spans[0];
+            self.cells[xi].w = total.div_euclid(n);
+            let mut c = xc + spans[0];
+            for k in 1..n as usize {
+                let (h, rs) = (self.cells[xi].h, self.cells[xi].rs);
+                let mut y = self.new_cell(d, xi, c, xr, total.div_euclid(n), h)?;
+                y.cs = spans[k];
+                y.rs = rs;
+                self.cells.push(y);
+                c += spans[k];
+            }
+        } else if rows > 1 {
+            let extra = (rows - self.cells[xi].rs).max(0);
+            if extra > 0 {
+                let at = xr + self.cells[xi].rs;
+                for (j, y) in self.cells.iter_mut().enumerate() {
+                    if j == xi {
+                        continue;
+                    }
+                    if y.r < at && y.r + y.rs >= at {
+                        y.rs += extra;
+                    } else if y.r >= at {
+                        y.r += extra;
+                    }
+                }
+                self.rows += extra;
+            }
+            let (total, n) = (self.cells[xi].h, rows);
+            let base_rs = self.cells[xi].rs + extra;
+            let spans: Vec<i64> = (0..n).map(|k| base_rs.div_euclid(n) + if k < base_rs.rem_euclid(n) { 1 } else { 0 }).collect();
+            let h = total.div_euclid(n).max(282);
+            self.cells[xi].rs = spans[0];
+            self.cells[xi].h = h;
+            let mut r = xr + spans[0];
+            for k in 1..n as usize {
+                let (w, cs) = (self.cells[xi].w, self.cells[xi].cs);
+                let mut y = self.new_cell(d, xi, xc, r, w, h)?;
+                y.rs = spans[k];
+                y.cs = cs;
+                self.cells.push(y);
+                r += spans[k];
+            }
+        }
+        self.write_back(d)
+    }
+
     fn merge(&mut self, d: &mut Doc, rng: &str) -> R<()> {
         let (sel, (c1, r1, c2, r2)) = self.block(rng)?;
         for y in &self.cells {
@@ -536,10 +620,10 @@ impl Table {
             let ends_out = y.c + y.cs - 1 > c2 || y.r + y.rs - 1 > r2;
             let crosses_in = !inside && y.c <= c2 && y.c + y.cs - 1 >= c1 && y.r <= r2 && y.r + y.rs - 1 >= r1;
             if (inside && ends_out) || crosses_in {
-                return Err(format!("{rng} 밖으로 걸친 합친 셀"));
+                return Err(format!("{rng} 밖으로 걸친 합친 {K}이 있어 합칠 수 없습니다"));
             }
         }
-        let anchor = sel.iter().copied().find(|&i| self.cells[i].c == c1 && self.cells[i].r == r1).ok_or("왼쪽 위 셀 없음")?;
+        let anchor = sel.iter().copied().find(|&i| self.cells[i].c == c1 && self.cells[i].r == r1).ok_or_else(|| format!("{rng}의 왼쪽 위 {K}이 없습니다"))?;
         let atc = self.cells[anchor].tc;
         let sub = d.dom.find(atc, "hp:subList").ok_or("subList")?;
         let mut ord = sel.clone();
@@ -781,6 +865,28 @@ impl Editor {
                 t.align(d, &cells, h.as_deref(), v.as_deref())?;
                 Ok(format!("{K} 정렬 {cells}"))
             }
+            "merge" => {
+                let f = py_str(o.get("file").ok_or("'file'")?)?;
+                if !f.to_lowercase().ends_with(".hwpx") {
+                    return Err("직접 경로의 합치기는 HWPX끼리만 됩니다(HWP는 한컴 경로나 convert 뒤)".into());
+                }
+                let mut other = Doc::open(&f, false).map_err(|e| format!("미지원: 합칠 문서 {e}"))?;
+                let brk = match o.get("break") {
+                    None => "page".to_string(),
+                    Some(v) => v.as_str().ok_or("미지원: break 형식")?.to_string(),
+                };
+                let n = crate::merge::merge_docs(d, &mut other, &brk)?;
+                let base = f.rsplit(['/', '\\']).next().unwrap_or(&f).to_string();
+                Ok(format!("합침 {base} (문단 {n})"))
+            }
+            "table.split" => {
+                let mut t = table_of(d, o.get("table").ok_or("'table'")?)?;
+                let cell = o.get("cell").ok_or("'cell'")?.as_str().ok_or("미지원: table.split cell 형식")?.to_string();
+                let rows = match o.get("rows") { Some(v) => py_int(v)?, None => 1 };
+                let cols = match o.get("cols") { Some(v) => py_int(v)?, None => 2 };
+                t.split(d, &cell, rows, cols)?;
+                Ok(format!("{K} 나눔"))
+            }
             "table.merge" => {
                 let mut t = table_of(d, o.get("table").ok_or("table 없음")?)?;
                 let cells = sval(o, "cells")?.ok_or("cells 없음")?;
@@ -797,6 +903,8 @@ impl Editor {
             "delete" => self.op_delete(d, o),
             "text" => self.op_text(d, o),
             "fill" => self.op_fill(d, o),
+            "list" => self.op_list(d, o),
+            "field" => self.op_field(d, o),
             "style" => self.op_style(d, o),
             "footnote" => {
                 self.note(d, o, "footNote", "Footnote", "FOOTNOTE")?;
@@ -860,18 +968,32 @@ impl Editor {
     fn target_ranges(&self, d: &mut Doc, o: &Map<String, Value>) -> R<Vec<(Id, usize, usize)>> {
         if let Some(f) = o.get("find") {
             let f = f.as_str().ok_or("미지원: find 형식")?;
-            let ms = d.matches(f, None);
+            let ms = if o.get("regex").map(truthy).unwrap_or(false) {
+                let r = crate::pyre::compile(f, false)?;
+                let mut out = vec![];
+                for p in d.all_paras() {
+                    let s = para_text(&mut d.dom, p);
+                    for (a, b, _) in r.find_spans(&s)? {
+                        if !s[a..b].contains(&OBJ) {
+                            out.push((p, a, b));
+                        }
+                    }
+                }
+                out
+            } else {
+                d.matches(f, None)
+            };
             if ms.is_empty() {
                 return Err(format!("'{f}'을(를) 찾지 못했습니다"));
             }
             if let Some(n) = o.get("nth") {
                 let n = py_int(n)?;
                 if n > ms.len() as i64 {
-                    return Err("nth 범위".into());
+                    return Err(format!("'{f}'은 {}곳뿐입니다", ms.len()));
                 }
                 let idx = if n >= 1 { n - 1 } else { ms.len() as i64 + n - 1 };
                 if idx < 0 {
-                    return Err("nth 범위".into());
+                    return Err("미지원: nth 범위".into());
                 }
                 return Ok(vec![ms[idx as usize]]);
             }
@@ -1112,6 +1234,34 @@ impl Editor {
             items.push(Item::empty(&ra));
         }
         implode(&mut d.dom, q, items);
+        if let Some(cv) = o.get("columns").filter(|v| truthy(v)) {
+            let (count, gap, line) = match cv {
+                Value::Object(c) => (
+                    match c.get("count") { Some(v) => py_int(v)?, None => 2 },
+                    match c.get("gap_mm") { Some(v) => mm(v)?, None => mmf(8.0) },
+                    c.get("line").map(truthy).unwrap_or(false),
+                ),
+                _ => (py_int(cv)?, mmf(8.0), false),
+            };
+            let olds = d.dom.iter_tag(q, "hp:colPr");
+            if olds.len() > 1 {
+                return Err("미지원: 문단에 colPr 여럿".into());
+            }
+            for old in olds {
+                if let Some(c) = d.dom.parent(old) {
+                    d.dom.detach(c);
+                }
+            }
+            let ctrl = d.dom.new_el("hp:ctrl", &[]);
+            let (cs, gs) = (count.to_string(), gap.to_string());
+            let cp = d.dom.sub(ctrl, "hp:colPr", &[("id", ""), ("type", "NEWSPAPER"), ("layout", "LEFT"), ("colCount", &cs), ("sameSz", "1"), ("sameGap", &gs)]);
+            if line {
+                d.dom.sub(cp, "hp:colLine", &[("type", "SOLID"), ("width", "0.12 mm"), ("color", "#000000")]);
+            }
+            let run = d.dom.find(q, "hp:run").ok_or("미지원: run 없는 문단")?;
+            let at = match d.dom.find(run, "hp:secPr") { Some(sp) => d.dom.index_of(run, sp) + 1, None => 0 };
+            d.dom.insert(run, at, ctrl);
+        }
         d.touch(Some(q));
         Ok("문단".into())
     }
@@ -1417,6 +1567,185 @@ impl Editor {
         Ok(format!("표 {rows}×{cols}"))
     }
 
+    fn over_spot(&mut self, d: &mut Doc, o: &Map<String, Value>, pic: Id, pos_el: Id, ww: i64, hh: i64) -> R<(Id, usize, String)> {
+        #[derive(Clone, Copy)]
+        struct Ln {
+            textpos: i64,
+            vertpos: i64,
+            vertsize: i64,
+            horzpos: i64,
+            horzsize: i64,
+        }
+        fn lines_of(d: &Doc, p: Id) -> R<Vec<Ln>> {
+            let Some(ls) = d.dom.find(p, "hp:linesegarray") else { return Ok(vec![]) };
+            let mut out = vec![];
+            for l in d.dom.findall(ls, "hp:lineseg") {
+                let g = |k: &str| -> R<i64> { d.dom.get(l, k).unwrap_or("0").trim().parse::<i64>().map_err(|_| format!("미지원: lineseg {k}")) };
+                out.push(Ln { textpos: g("textpos")?, vertpos: g("vertpos")?, vertsize: g("vertsize")?, horzpos: g("horzpos")?, horzsize: g("horzsize")? });
+            }
+            out.sort_by_key(|x| x.textpos);
+            Ok(out)
+        }
+        fn w1(c: char) -> f64 {
+            if c == ' ' { 0.5 } else if (c as u32) < 128 { 0.55 } else { 1.0 }
+        }
+        fn fmt1(v: f64) -> R<String> {
+            let x = v * 10.0;
+            if (x - x.trunc()).abs() == 0.5 {
+                return Err("미지원: 반올림 경계 값".into());
+            }
+            Ok(format!("{v:+.1}"))
+        }
+        let over = o["over"].as_str().ok_or("미지원: over 형식")?.to_string();
+        let hits = d.matches(&over, None);
+        if hits.is_empty() {
+            return Err(format!("'{over}' 글이 없습니다"));
+        }
+        let nth = match o.get("nth") { Some(v) => py_int(v)?, None => -1 };
+        let idx = if nth < 0 { hits.len() as i64 + nth } else { nth };
+        if idx < 0 || idx >= hits.len() as i64 {
+            return Err("미지원: over nth 범위".into());
+        }
+        let (p, a, b) = hits[idx as usize];
+        let text = para_text(&mut d.dom, p);
+        let lines = lines_of(d, p)?;
+        let mut line: Option<(Ln, i64)> = None;
+        for (i, ln) in lines.iter().enumerate() {
+            if ln.textpos <= a as i64 {
+                line = Some((*ln, if i + 1 < lines.len() { lines[i + 1].textpos } else { text.len() as i64 }));
+            }
+        }
+        let items = explode(&mut d.dom, p);
+        let run = Self::run_at(&items, a);
+        let cpid = run.iter().find(|x| x.0 == "charPrIDRef").map(|x| x.1.clone()).unwrap_or_else(|| "0".into());
+        let mut size: i64 = 1000;
+        let cl = d.reflist("charProperties")?;
+        let mut found = None;
+        for &cp in &d.dom.n[cl].children {
+            if d.dom.get(cp, "id") == Some(cpid.as_str()) {
+                found = Some(d.dom.get(cp, "height").unwrap_or("1000").trim().parse::<i64>().map_err(|_| "미지원: height 값")?);
+            }
+        }
+        if let Some(s) = found {
+            size = s;
+        }
+        let (x0, lw, y0, lh, s, end): (i64, i64, i64, i64, i64, i64);
+        if let Some((ln, e)) = line {
+            x0 = ln.horzpos;
+            lw = ln.horzsize;
+            y0 = ln.vertpos - lines[0].vertpos;
+            lh = ln.vertsize;
+            s = ln.textpos;
+            end = e;
+        } else {
+            let mut tc = None;
+            let mut cur = d.dom.parent(p);
+            while let Some(x) = cur {
+                if d.dom.tag(x) == "hp:tc" {
+                    tc = Some(x);
+                    break;
+                }
+                cur = d.dom.parent(x);
+            }
+            lw = match tc {
+                Some(tc) => {
+                    let gi = |id: Id, k: &str, df: &str| -> R<i64> { d.dom.get(id, k).unwrap_or(df).trim().parse::<i64>().map_err(|_| format!("미지원: {k} 값")) };
+                    let sz = d.dom.find(tc, "hp:cellSz").ok_or("미지원: cellSz 없음")?;
+                    let w = gi(sz, "width", "")?;
+                    match d.dom.find(tc, "hp:cellMargin") {
+                        Some(mg) => w - (gi(mg, "left", "510")? + gi(mg, "right", "510")?),
+                        None => w - 1020,
+                    }
+                }
+                None => {
+                    let sp = d.secprs().first().copied().flatten().ok_or("미지원: secPr 없음")?;
+                    d.text_width(sp)?
+                }
+            };
+            x0 = 0;
+            y0 = 0;
+            lh = size;
+            s = 0;
+            end = text.len() as i64;
+        }
+        let sl = |x: i64, y: i64| -> Vec<char> {
+            let n = text.len() as i64;
+            let x = x.clamp(0, n) as usize;
+            let y = y.clamp(0, n) as usize;
+            if x < y { text[x..y].to_vec() } else { vec![] }
+        };
+        let width = |t: &[char]| -> f64 {
+            let mut acc = 0.0f64;
+            for &c in t {
+                if c != OBJ {
+                    acc += w1(c);
+                }
+            }
+            acc * size as f64
+        };
+        let mut seg = sl(s, end);
+        while matches!(seg.last(), Some('\r') | Some('\n') | Some(' ')) {
+            seg.pop();
+        }
+        let ppid = d.dom.get(p, "paraPrIDRef").map(|x| x.to_string());
+        let pl = d.reflist("paraProperties")?;
+        let mut al: Option<Option<String>> = None;
+        for &pp in &d.dom.n[pl].children {
+            if ppid.is_some() && d.dom.get(pp, "id").map(|x| x.to_string()) == ppid {
+                let a = d.dom.find(pp, "hh:align").ok_or("미지원: align 없음")?;
+                al = Some(d.dom.get(a, "horizontal").map(|x| x.to_string()));
+                break;
+            }
+        }
+        let al = match al { None => Some("LEFT".to_string()), Some(x) => x };
+        let start: f64 = match al.as_deref() {
+            Some("CENTER") => (lw as f64 - width(&seg)) / 2.0,
+            Some("RIGHT") => lw as f64 - width(&seg),
+            _ => 0.0,
+        };
+        let cx = x0 as f64 + start + width(&sl(s, a as i64)) + width(&sl(a as i64, b as i64)) / 2.0;
+        let cy = y0 as f64 + lh as f64 / 2.0;
+        let dx = match o.get("dx_mm") { Some(v) => mm(v)?, None => 0 };
+        let dy = match o.get("dy_mm") { Some(v) => mm(v)?, None => 0 };
+        let mut h_off = cx - ww as f64 / 2.0 + dx as f64;
+        let mut v_off = cy - hh as f64 / 2.0 + dy as f64;
+        let (mut anchor, mut at) = (p, a);
+        if v_off < 0.0 && !lines.is_empty() {
+            let want = lines[0].vertpos as f64 + v_off;
+            let par = d.dom.parent(p).ok_or("미지원: 부모 없음")?;
+            let sibs = d.dom.n[par].children.clone();
+            let me = d.dom.index_of(par, p);
+            for &q in sibs[..me].iter() {
+                if d.dom.tag(q) != "hp:p" {
+                    continue;
+                }
+                let ql = lines_of(d, q)?;
+                if !ql.is_empty() && ql[0].vertpos as f64 <= want {
+                    let mut t = para_text(&mut d.dom, q);
+                    while matches!(t.last(), Some('\r') | Some('\n')) {
+                        t.pop();
+                    }
+                    anchor = q;
+                    at = t.len();
+                    v_off = want - ql[0].vertpos as f64;
+                }
+            }
+            if anchor != p {
+                h_off += (lines[0].horzpos - lines_of(d, anchor)?[0].horzpos) as f64;
+            }
+        }
+        let how = match o.get("float") { None => "front".to_string(), Some(v) => v.as_str().ok_or("미지원: float 형식")?.to_string() };
+        d.dom.set(pic, "textWrap", if how == "behind" { "BEHIND_TEXT" } else { "IN_FRONT_OF_TEXT" });
+        let vo = ((v_off.trunc() as i64) & 0xFFFF_FFFF).to_string();
+        let ho = ((h_off.trunc() as i64) & 0xFFFF_FFFF).to_string();
+        for (k, v) in [("treatAsChar", "0"), ("allowOverlap", "1"), ("flowWithText", "1"), ("vertRelTo", "PARA"), ("horzRelTo", "PARA"), ("vertAlign", "TOP"), ("horzAlign", "LEFT"), ("vertOffset", vo.as_str()), ("horzOffset", ho.as_str())] {
+            d.dom.set(pos_el, k, v);
+        }
+        let wh = if anchor == p { "" } else { ", 앞 문단에 붙임" };
+        let note = format!("('{over}' 위에 겹침, 가로 {}mm·세로 {}mm{wh}, 쪽 그림으로 확인)", fmt1(h_off / 283.46)?, fmt1(v_off / 283.46)?);
+        Ok((anchor, at, note))
+    }
+
     fn op_image(&mut self, d: &mut Doc, o: &Map<String, Value>) -> R<String> {
         let path0 = o["path"].as_str().unwrap();
         let path = std::path::absolute(path0).map_err(|e| e.to_string())?;
@@ -1486,6 +1815,13 @@ impl Editor {
         let sc = d.dom.sub(pic, "hp:shapeComment", &[]);
         let base = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         d.dom.n[sc].text = Some(format!("그림입니다.\n원본 그림의 이름: {base}\n원본 그림의 크기: 가로 {pw}pixel, 세로 {ph}pixel"));
+        if o.get("over").map(truthy).unwrap_or(false) {
+            let (p, at, note) = self.over_spot(d, o, pic, pos_el, ww, hh)?;
+            let items = explode(&mut d.dom, p);
+            let ra = Self::run_at(&items, at);
+            self.insert_items(d, p, at, vec![Item { kind: Kind::Obj(pic), run: ra }]);
+            return Ok(format!("그림 넣음{note}"));
+        }
         let (p, pos) = self.point(d, o)?;
         let fl = o.get("float").filter(|v| truthy(v));
         if let Some(f) = fl {
@@ -1635,19 +1971,36 @@ impl Editor {
             let b = hi.map(|x| x.0).unwrap_or(body.len().saturating_sub(1));
             paras = Some(if a <= b && !body.is_empty() { body[a..=b].to_vec() } else { vec![] });
         }
+        let regex = o.get("regex").map(truthy).unwrap_or(false);
+        let case = o.get("match_case").map(truthy).unwrap_or(true);
+        let to_s: String = to.iter().collect();
+        let rx = if regex {
+            Some(crate::pyre::compile(o["find"].as_str().unwrap(), false)?)
+        } else if !case && !find.is_empty() {
+            Some(crate::pyre::literal(o["find"].as_str().unwrap(), true)?)
+        } else {
+            None
+        };
         let mut n = 0;
         let ps = match paras { Some(x) => x, None => d.all_paras() };
         for p in ps {
             let s = para_text(&mut d.dom, p);
-            let mut spans = vec![];
-            let mut i = 0;
-            while !find.is_empty() && i + find.len() <= s.len() {
-                if s[i..i + find.len()] != find[..] {
-                    i += 1;
-                    continue;
+            let mut spans: Vec<(usize, usize, Vec<char>)> = vec![];
+            let mut found: Vec<(usize, usize, Vec<Option<(usize, usize)>>)> = vec![];
+            if let Some(r) = &rx {
+                found = r.find_spans(&s)?;
+            } else {
+                let mut i = 0;
+                while !find.is_empty() && i + find.len() <= s.len() {
+                    if s[i..i + find.len()] != find[..] {
+                        i += 1;
+                        continue;
+                    }
+                    found.push((i, i + find.len(), vec![]));
+                    i += find.len();
                 }
-                let (st, en) = (i, i + find.len());
-                i = en;
+            }
+            for (st, en, groups) in found {
                 if s[st..en].contains(&OBJ) {
                     continue;
                 }
@@ -1661,13 +2014,15 @@ impl Editor {
                         continue;
                     }
                 }
-                spans.push((st, en));
+                let new = if regex { rx.as_ref().unwrap().expand(&to_s, &s, &groups)?.chars().collect() } else { to.clone() };
+                spans.push((st, en, new));
             }
             if spans.is_empty() {
                 continue;
             }
             let mut items = explode(&mut d.dom, p);
-            for &(st, en) in spans.iter().rev() {
+            for (st, en, to) in spans.iter().rev() {
+                let (st, en) = (*st, *en);
                 let en2 = en.min(items.len());
                 let st2 = st.min(en2);
                 let ra = items[st2..en2].iter().find(|i| i.is_ch()).map(|i| i.run.clone()).unwrap_or_else(|| items[st].run.clone());
@@ -1690,17 +2045,7 @@ impl Editor {
         let t = table_of(d, o.get("table").ok_or("table 없음")?)?;
         let name = o["cell"].as_str().unwrap().to_string();
         let text = py_str(o.get("text").ok_or("'text'")?)?;
-        let (c, r) = addr(&name)?;
-        let y = match t.cells.iter().find(|x| x.c == c && x.r == r) {
-            Some(y) => y.clone(),
-            None => {
-                if let Some(x) = t.cells.iter().find(|x| x.c <= c && c < x.c + x.cs && x.r <= r && r < x.r + x.rs) {
-                    let _ = x;
-                    return Err("미지원: 합친 칸 안의 주소".into());
-                }
-                return Err(format!("칸 {name}이 없습니다(표 {}열×{}행)", t.cols, t.rows));
-            }
-        };
+        let y = t.cells[t.at(&name)?].clone();
         let sub = d.dom.find(y.tc, "hp:subList").ok_or("subList")?;
         let ps = d.dom.findall(sub, "hp:p");
         let first = *ps.first().ok_or("문단 없음")?;
@@ -1813,14 +2158,94 @@ impl Editor {
         out
     }
 
+    fn op_list(&mut self, d: &mut Doc, o: &Map<String, Value>) -> R<String> {
+        let kind = match o.get("type") {
+            None => "bullet".to_string(),
+            Some(v) => v.as_str().ok_or("미지원: list type 형식")?.to_string(),
+        };
+        let head = match kind.as_str() {
+            "bullet" => serde_json::json!(["BULLET", d.ensure_list("bullet")?, 0]),
+            "number" => serde_json::json!(["NUMBER", d.ensure_list("number")?, 0]),
+            _ => serde_json::json!(["NONE", 0, 0]),
+        };
+        let mut ps: Vec<Id> = vec![];
+        for (p, _, _) in self.target_ranges(d, o)? {
+            if !ps.contains(&p) {
+                ps.push(p);
+            }
+        }
+        let mut m = Map::new();
+        m.insert("heading".into(), head);
+        for &p in &ps {
+            let cur = d.dom.get(p, "paraPrIDRef").unwrap_or("0").to_string();
+            let new = d.parapr(&cur, &m)?;
+            d.dom.set(p, "paraPrIDRef", &new);
+            d.touch(Some(p));
+        }
+        Ok(format!("{}곳 목록({kind})", ps.len()))
+    }
+
+    fn op_field(&mut self, d: &mut Doc, o: &Map<String, Value>) -> R<String> {
+        let name = o.get("name").ok_or("'name'")?.as_str().ok_or("미지원: field name 형식")?.to_string();
+        let help = match o.get("help") {
+            None => name.clone(),
+            Some(v) => v.as_str().ok_or("미지원: field help 형식")?.to_string(),
+        };
+        let text = match o.get("text") {
+            None => String::new(),
+            Some(v) => py_str(v)?,
+        };
+        let (p, pos) = self.point(d, o)?;
+        let items = explode(&mut d.dom, p);
+        let ra = Self::run_at(&items, pos);
+        let rest = format!("Direction:wstring:{}:{help} HelpState:wstring:0: ", help.chars().count());
+        let (fid, fieldid) = (self.rid(), self.rid());
+        let c1 = d.dom.new_el("hp:ctrl", &[]);
+        let fb = d.dom.sub(c1, "hp:fieldBegin", &[("id", &fid), ("type", "CLICK_HERE"), ("name", &name), ("editable", "1"), ("dirty", "1"), ("zorder", "-1"), ("fieldid", &fieldid)]);
+        let ps = d.dom.sub(fb, "hp:parameters", &[("cnt", "3"), ("name", "")]);
+        let ip = d.dom.sub(ps, "hp:integerParam", &[("name", "Prop")]);
+        d.dom.n[ip].text = Some("9".into());
+        let cmd = d.dom.sub(ps, "hp:stringParam", &[("name", "Command"), ("xml:space", "preserve")]);
+        d.dom.n[cmd].text = Some(format!("Clickhere:set:{}:{rest} ", rest.chars().count() + 1));
+        let dp = d.dom.sub(ps, "hp:stringParam", &[("name", "Direction")]);
+        d.dom.n[dp].text = Some(help);
+        let c2 = d.dom.new_el("hp:ctrl", &[]);
+        d.dom.sub(c2, "hp:fieldEnd", &[("beginIDRef", &fid), ("fieldid", &fieldid)]);
+        let mut new = vec![Item { kind: Kind::Obj(c1), run: ra.clone() }];
+        new.extend(text.chars().map(|c| Item::ch(c, &ra)));
+        new.push(Item { kind: Kind::Obj(c2), run: ra.clone() });
+        new.push(Item::empty(&ra));
+        self.insert_items(d, p, pos, new);
+        Ok(format!("누름틀 {name}"))
+    }
+
     fn op_fill(&mut self, d: &mut Doc, o: &Map<String, Value>) -> R<String> {
         let f = o["fields"].as_object().ok_or("fields")?;
-        let have = self.fields(d);
+        let mut have = self.fields(d);
+        let miss: Vec<&String> = f.keys().filter(|k| !have.iter().any(|h| h.0.as_deref() == Some(k.as_str()))).collect();
+        if !miss.is_empty() {
+            let mut names: Vec<String> = vec![];
+            for h in &have {
+                let n = h.0.clone().ok_or("미지원: 이름 없는 누름틀")?;
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            names.sort();
+            let rep = |v: Vec<&String>| -> R<String> {
+                let mut parts = vec![];
+                for x in v {
+                    if x.chars().any(|c| c == '\'' || c == '"' || c == '\\' || (c as u32) < 0x20 || c == '\u{7f}') {
+                        return Err("미지원: 누름틀 이름 표기".into());
+                    }
+                    parts.push(format!("'{x}'"));
+                }
+                Ok(format!("[{}]", parts.join(", ")))
+            };
+            return Err(format!("없는 누름틀: {}. 있는 누름틀: {}", rep(miss)?, rep(names.iter().collect())?));
+        }
         for (name, val) in f {
             let spots: Vec<(Id, usize, usize)> = have.iter().filter(|h| h.0.as_deref() == Some(name.as_str())).map(|h| (h.1, h.2, h.3)).collect();
-            if spots.is_empty() {
-                return Err("미지원: 없는 누름틀".into());
-            }
             let text = py_str(val)?;
             for &(p, b, e) in spots.iter().rev() {
                 let mut items = explode(&mut d.dom, p);
@@ -1833,6 +2258,7 @@ impl Editor {
                 implode(&mut d.dom, p, items);
                 d.touch(Some(p));
             }
+            have = self.fields(d);
         }
         Ok(format!("누름틀 {}개 채움", f.len()))
     }

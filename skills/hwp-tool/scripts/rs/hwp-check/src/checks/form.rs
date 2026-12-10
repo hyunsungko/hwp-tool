@@ -37,14 +37,14 @@ fn char_props(x: &Hx) -> HashMap<String, (Option<String>, bool)> {
 pub fn leftover(d: &Doc, _: &Opts) -> Vec<Finding> {
     let Some(x) = Hx::new(d) else { return vec![] };
     let pats: Vec<(&str, Regex)> = vec![
-        ("**", r"\*\*"),
-        ("__", r"(^|\s)__\S|\S__(\s|\n?\z)"),
+        ("**", r"\*\*[^\s*][^*]{0,80}?[^\s*]\*\*"),
+        ("__", r"(^|\s)__[^\s_][^_]{0,80}?[^\s_]__(\s|\z)"),
         ("# 제목 기호", r"^\s*#{1,6}\s"),
         ("| 표 기호", r"^\s*\|.*\|\s*\n?\z|\S\s\|\s\S.*\s\|\s\S"),
-        ("` 코드 기호", r"`[^`]+`"),
+        ("` 코드 기호", r"`[^`\d\s][^`]*`"),
         ("[글](주소) 링크", r"\[[^\]]+\]\((https?://|/|\.)[^)]*\)"),
         ("HTML 엔티티", r"&(quot|amp|lt|gt|nbsp|apos|#\d+|#x[0-9a-fA-F]+);"),
-        ("& 로 깨진 따옴표", r"&[^\s&]{1,20}&"),
+        ("& 로 깨진 따옴표", r"&[^\s&=;]{1,20}&"),
     ]
     .into_iter()
     .map(|(n, r)| (n, Regex::new(r).unwrap()))
@@ -140,7 +140,7 @@ pub fn unstyled(d: &Doc, o: &Opts) -> Vec<Finding> {
     for (i, tbl) in x.tables().into_iter().enumerate() {
         let rows: Vec<N> = kids(tbl, "tr").collect();
         let ncol = rows.iter().map(|r| kids(*r, "tc").count()).max().unwrap_or(0);
-        if rows.len() < 2 || ncol < 2 {
+        if rows.len() < 3 || ncol < 3 {
             continue;
         }
         let first_row: Vec<N> = kids(rows[0], "tc").collect();

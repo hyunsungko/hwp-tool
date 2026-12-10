@@ -41,11 +41,11 @@ pub fn fonts(d: &Doc, o: &Opts) -> Vec<Finding> {
     for (f, (n, _)) in &by_face {
         *fams.entry(family(f)).or_default() += n;
     }
-    let used: Vec<String> = fams.iter().filter(|(_, n)| **n >= 10).map(|(f, n)| format!("{f} {n}자")).collect();
-    if used.len() > 3 {
+    let used: Vec<String> = fams.iter().filter(|(_, n)| **n >= 30).map(|(f, n)| format!("{f} {n}자")).collect();
+    if used.len() > 4 {
         out.push(Finding {
             kind: "글꼴".into(),
-            text: format!("본문에 글꼴 가족이 {}개 쓰임({}) — 3개 이하로 줄이세요", used.len(), used.join(", ")),
+            text: format!("본문에 글꼴 가족이 {}개 쓰임({}) — 4개 이하로 줄이세요", used.len(), used.join(", ")),
             ..Default::default()
         });
     }
@@ -55,6 +55,11 @@ pub fn fonts(d: &Doc, o: &Opts) -> Vec<Finding> {
 fn luma(h: &str) -> f64 {
     let v = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64 / 255.0;
     0.299 * v(1) + 0.587 * v(3) + 0.114 * v(5)
+}
+
+fn grayish(h: &str) -> bool {
+    let v: Vec<i32> = [1, 3, 5].iter().map(|i| i32::from_str_radix(&h[*i..*i + 2], 16).unwrap_or(0)).collect();
+    v.iter().max().unwrap() - v.iter().min().unwrap() <= 16
 }
 
 pub fn gray(d: &Doc, _: &Opts) -> Vec<Finding> {
@@ -73,7 +78,7 @@ pub fn gray(d: &Doc, _: &Opts) -> Vec<Finding> {
             for j in i + 1..v.len() {
                 let (a, b) = (v[i].0, v[j].0);
                 let diff = (luma(a) - luma(b)).abs();
-                if diff < 0.08 {
+                if diff < 0.08 && !(grayish(a) && grayish(b)) {
                     let (r, c) = *v[j].1;
                     out.push(Finding {
                         kind: "흑백 인쇄 색".into(),

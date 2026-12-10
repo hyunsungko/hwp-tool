@@ -276,8 +276,12 @@ class Hwpx:
         lst.set("itemCnt", str(len(lst)))
 
     @staticmethod
-    def _same_key(el):
-        return etree.tostring(el, method="c14n", exclusive=True).replace(b' id="' + el.get("id", "").encode() + b'"', b"", 1)
+    def _same_key(el, root=True):
+        def txt(s):
+            return s if s and s.strip() else None
+        attrs = tuple(sorted((k, v) for k, v in el.attrib.items() if not (root and k == "id")))
+        kids = tuple((Hwpx._same_key(c, False), txt(c.tail)) for c in el if isinstance(c.tag, str))
+        return (el.tag, attrs, txt(el.text), kids)
 
     def _find_same(self, listname, el):
         lst = self.reflist(listname)
