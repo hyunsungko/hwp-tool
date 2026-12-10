@@ -24,6 +24,16 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: install
         run: python -m pip install -r requirements.txt
+      - name: build Rust tools (not on Windows, where the binaries are in the repository)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p skills/hwp-tool/scripts/bin
+          for c in skills/hwp-tool/scripts/rs/*/; do
+            n=$(basename "$c")
+            (cd "$c" && cargo build --release -q)
+            cp "$c/target/release/$n" skills/hwp-tool/scripts/bin/
+          done
       - name: tests
         run: python -m unittest discover -s tests -v
         env:

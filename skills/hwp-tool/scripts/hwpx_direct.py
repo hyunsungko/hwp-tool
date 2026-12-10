@@ -19,11 +19,18 @@ OPF = "{http://www.idpf.org/2007/opf/}"
 NSMAP = {"hp": HP[1:-1], "hh": HH[1:-1], "hc": HC[1:-1], "hs": HS[1:-1], "opf": OPF[1:-1]}
 HERE = os.path.dirname(os.path.abspath(__file__))
 BLANK = os.path.join(HERE, "data", "blank.hwpx")
+RUST_OPS = os.path.join(HERE, "bin", "hwpx-ops.exe" if os.name == "nt" else "hwpx-ops")
+RUST_RUNS = 0
 HWPUNIT_PER_MM = 7200 / 25.4
 LANGS = ("hangul", "latin", "hanja", "japanese", "other", "symbol", "user")
 FONT_LANGS = ("HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER")
 MARKS = {"tab": "\t", "lineBreak": "\n", "nbSpace": " ", "fwSpace": "　", "hyphen": "-"}
 OBJ = "￼"
+TAB_TYPE = {"left": "LEFT", "right": "RIGHT", "center": "CENTER", "decimal": "DECIMAL"}
+TAB_LEADER = {"none": "NONE", "line": "SOLID", "dot": "DOT", "dash": "DASH"}
+TAB_TYPE_NUM = {"LEFT": 1, "RIGHT": 2, "CENTER": 3, "DECIMAL": 4}
+LEADER_NUM = {"NONE": 0, "SOLID": 1, "DOT": 2, "DASH": 3}
+UNIT_NS = "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar"
 
 
 def mm(v):
@@ -122,7 +129,9 @@ def implode(p, items):
         else:
             if t is None:
                 t = etree.SubElement(cur, HP + "t")
-            if it.kind == "ch":
+            if it.kind == "ch" and it.val == "\t":
+                t.append(etree.Element(HP + "tab"))
+            elif it.kind == "ch":
                 if len(t):
                     last = t[-1]
                     last.tail = (last.tail or "") + it.val
@@ -160,6 +169,7 @@ class Hwpx:
         self._cache = {}
 
     def save(self, out):
+        self.fill_tabs()
         if self.relayout_all:
             for sec in self.sections:
                 for ls in list(sec.iter(HP + "linesegarray")):
@@ -265,12 +275,20 @@ class Hwpx:
         lst.append(el)
         lst.set("itemCnt", str(len(lst)))
 
+    @staticmethod
+    def _same_key(el):
+        return etree.tostring(el, method="c14n", exclusive=True).replace(b' id="' + el.get("id", "").encode() + b'"', b"", 1)
+
     def _find_same(self, listname, el):
-        key = etree.tostring(el).replace(b' id="' + el.get("id", "").encode() + b'"', b"")
-        for x in self.reflist(listname):
-            if etree.tostring(x).replace(b' id="' + x.get("id", "").encode() + b'"', b"") == key:
-                return x.get("id")
-        return None
+        lst = self.reflist(listname)
+        cache = self.__dict__.setdefault("_same_cache", {})
+        n, seen = cache.get(listname, (0, {}))
+        if n > len(lst):
+            n, seen = 0, {}
+        for x in lst[n:]:
+            seen.setdefault(self._same_key(x), x.get("id"))
+        cache[listname] = (len(lst), seen)
+        return seen.get(self._same_key(el))
 
     def _derive(self, listname, tag, base_id, change):
         lst = self.reflist(listname)
@@ -360,8 +378,11 @@ class Hwpx:
         key = ("pp", str(base_id), tuple(sorted((k, str(v)) for k, v in o.items())))
         if key in self._cache:
             return self._cache[key]
+        tab_id = self.tabpr(o["tabs"]) if "tabs" in o else None
 
         def change(el):
+            if tab_id is not None:
+                el.set("tabPrIDRef", tab_id)
             if "align" in o:
                 el.find(HH + "align").set("horizontal", self.ALIGN[o["align"]])
             vals = {}
@@ -396,6 +417,45 @@ class Hwpx:
         new = self._derive("paraProperties", "paraPr", base_id, change)
         self._cache[key] = new
         return new
+
+    def tabpr(self, tabs):
+        lst = self.reflist("tabProperties")
+        want = sorted((int(p), t, l) for p, t, l in tabs)
+        for x in lst:
+            if x.get("autoTabLeft", "0") == "0" and x.get("autoTabRight", "0") == "0" and self.tab_items(tab_pr=x) == want:
+                return x.get("id")
+        el = etree.Element(HH + "tabPr", {"id": "0", "autoTabLeft": "0", "autoTabRight": "0"})
+        for pos, typ, lead in want:
+            sw = etree.SubElement(el, HP + "switch")
+            case = etree.SubElement(sw, HP + "case", {HP + "required-namespace": UNIT_NS})
+            etree.SubElement(case, HH + "tabItem", {"pos": str(pos), "type": typ, "leader": lead, "unit": "HWPUNIT"})
+            dflt = etree.SubElement(sw, HP + "default")
+            etree.SubElement(dflt, HH + "tabItem", {"pos": str(pos * 2), "type": typ, "leader": lead})
+        el.set("id", str(max([int(x.get("id")) for x in lst] + [-1]) + 1))
+        self._add("tabProperties", el)
+        return el.get("id")
+
+    def tab_items(self, para_pr_id=None, tab_pr=None):
+        if tab_pr is None:
+            pp = next((x for x in self.reflist("paraProperties") if x.get("id") == str(para_pr_id)), None)
+            tab_pr = next((x for x in self.reflist("tabProperties") if pp is not None and x.get("id") == pp.get("tabPrIDRef")), None)
+        if tab_pr is None:
+            return []
+        return sorted((int(t.get("pos")), t.get("type"), t.get("leader")) for t in tab_pr.iter(HH + "tabItem")
+                      if t.getparent().tag == HP + "case")
+
+    def fill_tabs(self):
+        for sec in self.sections:
+            for p in sec.iter(HP + "p"):
+                marks = [t for t in p.iter(HP + "tab") if t.get("type") is None and t.getparent().tag == HP + "t"]
+                if not marks:
+                    continue
+                its = self.tab_items(p.get("paraPrIDRef", "0"))
+                for k, t in enumerate(marks):
+                    pos, typ, lead = its[min(k, len(its) - 1)] if its else (4000, "LEFT", "NONE")
+                    t.set("width", str(pos))
+                    t.set("leader", str(LEADER_NUM.get(lead, 0)))
+                    t.set("type", str(TAB_TYPE_NUM.get(typ, 1)))
 
     LINE = {"solid": "SOLID", "dash": "DASH", "dot": "DOT", "double": "DOUBLE_SLIM", "none": "NONE"}
 
@@ -1020,6 +1080,34 @@ class Editor:
     PARA_KEYS = ("align", "left_mm", "right_mm", "indent_mm", "before_pt", "after_pt", "line_spacing",
                  "page_break_before", "keep_with_next", "keep_lines", "widow_orphan", "word_wrap")
 
+    def _right_margin(self, p, o):
+        if "right_mm" in o:
+            return mm(o["right_mm"])
+        pp = next((x for x in self.d.reflist("paraProperties") if x.get("id") == p.get("paraPrIDRef", "0")), None)
+        m = pp.find(f"{HP}switch/{HP}case/{HH}margin/{HC}right") if pp is not None else None
+        return int(m.get("value")) if m is not None else 0
+
+    def _area_width(self, p):
+        a = p.getparent()
+        while a is not None and a.tag != HP + "tc":
+            a = a.getparent()
+        if a is None:
+            return self.d.text_width(self.d.secprs()[0])
+        cm = a.find(HP + "cellMargin")
+        pad = int(cm.get("left", 0)) + int(cm.get("right", 0)) if cm is not None else 0
+        return int(a.find(HP + "cellSz").get("width")) - pad
+
+    def _para_keys(self, o, p):
+        pk = {k: o[k] for k in self.PARA_KEYS if k in o}
+        tabs = [(mm(t["pos_mm"]), TAB_TYPE[t.get("align", "left")], TAB_LEADER[t.get("leader", "none")])
+                for t in o.get("tabs") or []]
+        if o.get("tab_right"):
+            lead = "dot" if o["tab_right"] is True else o["tab_right"]
+            tabs.append((self._area_width(p) - self._right_margin(p, o), "RIGHT", TAB_LEADER[lead]))
+        if tabs:
+            pk["tabs"] = tuple(tabs)
+        return pk
+
     def op_p(self, o):
         d = self.d
         body = d.body()
@@ -1038,7 +1126,8 @@ class Editor:
             q = self._new_para_after(last)
             keep = []
         q.set("styleIDRef", st.get("id") if st is not None else "0")
-        pk = {k: o[k] for k in self.PARA_KEYS if k in o}
+        q.set("paraPrIDRef", base_pp)
+        pk = self._para_keys(o, q)
         pk["heading"] = ("NONE", 0, 0)
         q.set("paraPrIDRef", d.parapr(base_pp, pk))
         items = list(keep)
@@ -1078,12 +1167,19 @@ class Editor:
                "hideFill": "1" if o.get("fill") else "0", "hidePageNum": "1" if o.get("page_number", True) else "0"}
         ctrl = etree.Element(HP + "ctrl")
         etree.SubElement(ctrl, HP + "pageHiding", att)
-        if any(k in o for k in ("after", "before", "para_end")):
+        if any(k in o for k in ("after", "before", "para_end", "at")):
             p, pos = self._point(o)
             self._insert_items(p, pos, [Item("obj", ctrl, self._run_at(explode(p), pos))])
         else:
             self.d.put_head_ctrl(self.d.sections[0], ctrl)
         return "감추기"
+
+    def op_page_number_restart(self, o):
+        p, pos = self._point(o)
+        ctrl = etree.Element(HP + "ctrl")
+        etree.SubElement(ctrl, HP + "newNum", {"num": str(int(o.get("number", 1))), "numType": "PAGE"})
+        self._insert_items(p, pos, [Item("obj", ctrl, self._run_at(explode(p), pos))])
+        return f"쪽 번호 {int(o.get('number', 1))}부터 다시"
 
     def op_page_break(self, o):
         p, pos = self._point(o)
@@ -1131,10 +1227,9 @@ class Editor:
         return f"{n}곳 글자 모양"
 
     def op_para(self, o):
-        keys = {k: o[k] for k in self.PARA_KEYS if k in o}
         ps = {id(p): p for p, _, _ in self._target_ranges(o)}
         for p in ps.values():
-            p.set("paraPrIDRef", self.d.parapr(p.get("paraPrIDRef", "0"), keys))
+            p.set("paraPrIDRef", self.d.parapr(p.get("paraPrIDRef", "0"), self._para_keys(o, p)))
             self.d.touch(p)
         return f"{len(ps)}곳 문단 모양"
 
@@ -1851,7 +1946,24 @@ def merge_docs(d, other, brk="page"):
     return count
 
 
+RUST_HWP2HWPX = os.path.join(HERE, "bin", "hwp2hwpx.exe" if os.name == "nt" else "hwp2hwpx")
+
+
+def _rust_hwp_to_hwpx(src, dst):
+    if not os.path.exists(RUST_HWP2HWPX):
+        return None
+    import subprocess
+    p = subprocess.run([RUST_HWP2HWPX, src, dst], capture_output=True,
+                       creationflags=0x00000008 if os.name == "nt" else 0)
+    if p.returncode:
+        return None
+    return p.stdout.decode("utf-8", "replace").splitlines()
+
+
 def hwp_to_hwpx_direct(src, dst):
+    warns = _rust_hwp_to_hwpx(src, dst)
+    if warns is not None:
+        return 0, "우리 변환기 hwp2hwpx(Rust)", warns
     try:
         import hwp5_to_hwpx
         warns = hwp5_to_hwpx.convert(src, dst)
@@ -1915,6 +2027,25 @@ def sanitize_converted(path):
     return removed
 
 
+def _rust_edit(src, out, ops):
+    global RUST_RUNS
+    if not os.path.exists(RUST_OPS):
+        return None
+    import json, subprocess, tempfile
+    fd, oj = tempfile.mkstemp(suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(list(ops), f, ensure_ascii=False)
+    try:
+        p = subprocess.run([RUST_OPS, src or "new", out, oj, "--blank", BLANK], capture_output=True,
+                           creationflags=0x00000008 if os.name == "nt" else 0)
+    finally:
+        os.remove(oj)
+    if p.returncode:
+        return None
+    RUST_RUNS += 1
+    return p.stdout.decode("utf-8").splitlines()
+
+
 def edit(src, out, ops, keep_going=False):
     import tempfile
     if not out.lower().endswith(".hwpx"):
@@ -1928,6 +2059,11 @@ def edit(src, out, ops, keep_going=False):
         for w in warns:
             yield "변환 경고: " + w
         src = conv
+    if not keep_going:
+        lines = _rust_edit(src, out, ops)
+        if lines is not None:
+            yield from lines
+            return
     doc = Hwpx(src)
     ed = Editor(doc)
     for i, o in enumerate(ops, 1):

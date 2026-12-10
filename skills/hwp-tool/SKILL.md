@@ -1,6 +1,6 @@
 ---
 name: hwp-tool
-description: "HWP·HWPX(한글 문서)를 읽고·고치고·새로 쓰고·바꾸는 CLI. Markdown을 보고서 모양 한글 문서로, 글자 모양·문단 모양·스타일·표(줄·칸 넣고 빼기, 합치기·나누기, 배경·테두리)·그림·머리말/꼬리말·쪽 번호·쪽 설정·누름틀·각주·목록·범위 찾아바꾸기·문서 합치기를 HWP와 HWPX 둘 다에서. 쪽 그림 비교 검증, 시험지 조판. 'hwp 읽어', '한글 파일 고쳐', 'hwp에서 ~를 ~로 바꿔', '표에 줄 추가', '머리말 넣어', '보고서 hwp로 만들어', 'hwpx 만들어', '누름틀', 'hwp를 pdf로' 등에 사용. Read, edit, create and convert Korean HWP/HWPX documents. Works without Hancom Office for HWPX; uses Hancom only when needed, on a hidden desktop with no window on screen."
+description: "HWP·HWPX(한글 문서)를 읽고·고치고·새로 쓰고·바꾸는 CLI. Markdown을 보고서 모양 한글 문서로, 글자 모양·문단 모양·스타일·표(줄·칸 넣고 빼기, 합치기·나누기, 배경·테두리)·그림·머리말/꼬리말·쪽 번호·쪽 설정·누름틀·각주·목록·범위 찾아바꾸기·문서 합치기를 HWP와 HWPX 둘 다에서. 쪽 그림 비교 검증. 'hwp 읽어', '한글 파일 고쳐', 'hwp에서 ~를 ~로 바꿔', '표에 줄 추가', '머리말 넣어', '보고서 hwp로 만들어', 'hwpx 만들어', '누름틀', 'hwp를 pdf로' 등에 사용. Read, edit, create and convert Korean HWP/HWPX documents. Works without Hancom Office for HWPX; uses Hancom only when needed, on a hidden desktop with no window on screen."
 ---
 
 # hwp-tool — 한글 문서를 자유롭게
@@ -8,52 +8,30 @@ description: "HWP·HWPX(한글 문서)를 읽고·고치고·새로 쓰고·바�
 실행: `python "${CLAUDE_SKILL_DIR}/scripts/hwp_tool.py" <명령> ...` (윈도에서 `python`이 없으면 `py -3`)
 필요: Python 3.10+, `pip install lxml olefile pillow` (윈도에서 HWP 쓰기·한컴 경로는 `pywin32`도).
 
-## 원칙
-- 기본은 **직접 경로**: 한글 프로그램 없이 HWPX는 XML로, HWP는 레코드로 읽고 고친다. 윈도·리눅스·맥에서 돈다.
-- 한컴오피스가 있으면 **한컴 경로**도 쓴다(쪽 그림, PDF·DOCX 변환, 누름틀, 한컴 액션). 이때 CLI가 저절로 **숨긴 데스크톱**으로 옮겨 가 한글을 띄우므로 사람 화면에 한글 창·트레이 아이콘·대화상자가 뜨지 않고, 전경 창과 키보드 포커스도 바뀌지 않는다. 한글을 부르는 스크립트를 직접 짤 때는 `python hwp_hidden.py 스크립트.py …`로 실행한다.
-- 원본은 고치지 않는다. `-o`가 원본과 같으면 멈춘다. 암호·배포용 문서는 열지 않는다.
+## 원칙: 한글 창을 띄우지 않는다
+- 기본은 **직접 경로**(한글 프로그램 없이 XML·레코드를 고침). 아래 표에서 '한컴'인 일만 한컴을 쓴다.
+- 한컴을 쓸 때는 CLI가 저절로 **숨긴 데스크톱**(`hwp_hidden.py`)으로 옮겨 가 그곳에서 한글을 띄운다. 한글을 부르는 스크립트를 직접 짤 때는 `python hwp_hidden.py 스크립트.py …`로 실행한다(사람 화면에서 `Session()`을 열면 오류로 멈춘다).
+- 줄 배치: 직접 경로로 쓴 HWP·HWPX는 기본으로 한컴(숨긴 데스크톱)으로 한 번 열어 저장해 줄 배치를 써 둔다(`--layout auto`). `--layout none`이면 줄 배치 없이 빠르게 둔다 — 한컴 데스크톱·pyhwp·윈도 검색 필터는 문제없음을 확인했고, 한컴 뷰어·웹 한글·모바일은 확인하지 못했다.
+- HWPX → HWP 직접 변환(`hwpx2hwp.py`): OWPML 요소를 HWP 5 레코드로 옮긴다. 한컴이 같은 HWPX를 HWP로 저장한 정답지 242개와 견줘 레코드 필드 일치 대부분 99% 이상(글꼴 기본 이름처럼 한컴이 자기 글꼴 정보로 채우는 값은 못 맞춤). 아직 안 옮기는 것: 양식 개체·OLE·글맵시·차트·비디오·개체 연결선·바탕쪽·변경 추적·그림 효과 — 만나면 경고로 알린다. `edit new|HWPX -o 결과.hwp --engine direct`도 이 길로 HWP를 쓴다. 시험: `python test_hwpx2hwp.py 정답지폴더 HWPX들… [--pairs]`.
+- HWP → HWPX 직접 변환(`hwp5_to_hwpx.py`, 2026-10-16 — 한컴 없이 HWP를 고칠 때도 이것을 먼저 쓰고, 실패하면 vendor/hwp2hwpx): 레코드를 풀어 OWPML XML로 쓴다. 한컴이 HWP를 HWPX로 저장한 정답지 339개와 요소 단위로 견줘 맞춘 요소 329만·다른 요소 약 2.7만(대부분 한컴 글꼴 정보). 시험: `python test_hwp2hwpx_oracle.py 정답지폴더 HWP들…`, 한컴 없는 왕복 `python test_hwp2hwpx.py HWP들…`.
+- HWP 읽기(`read`): HWP도 `hwp5_to_hwpx`로 구역 XML을 만들어 HWPX와 같은 길로 읽는다. 표 캡션 글은 표 앞(아래 캡션은 뒤) 문단으로 남는다. 표 하나가 10만 셀을 넘으면 경고를 내고 그 표는 셀 배치 없이 글만 넣는다(캡션을 셀으로 읽어 메모리 49GB를 잡은 사고 뒤). 시험: `python test_caption_table.py`.
+- HWP 읽기 빠른 길: `read`가 HWP 5 바이너리를 `--format md|text|json`, `--engine auto|direct`로 받으면 Rust 실행 파일 `bin/hwp-read.exe`(원본 `rs/hwp-read/`)가 읽는다. 실행 파일이 없거나 실패하면(암호·배포용·깨진 파일 등) 지금까지의 Python 길로 다시 읽는다. 다시 만들기: `rs/hwp-read`에서 `cargo build --release --offline` 뒤 `target/release/hwp-read.exe`를 `bin/`에 복사. 고치면 Python `read`와 출력을 견준다(`9_개발팀/작업/rust-전환/hwp-read-rs/scripts/insert_check.py`). `read`는 한컴으로 읽어야 할 때만 숨긴 데스크톱으로 옮겨 간다.
+- kordoc(2026-10-26, MIT, github.com/chrisryugj/kordoc): 우리에게 없는 형식·기능만 kordoc을 버전 고정(4.24.6)으로 부른다. 찾는 순서 `KORDOC_CLI` → `~/.hwp-tool/kordoc-4.24.6/`(설치: `npm install --prefix ~/.hwp-tool/kordoc-4.24.6 kordoc@4.24.6`) → `npx -y kordoc@4.24.6`. Node.js 20+ 필요. OCR·수식 모델은 처음 쓸 때 Hugging Face에서 받는다(`--ocr`·`--formula-ocr`를 줄 때만). 시험: `python test_read_tables.py`.
+- 회귀 시험: `python selftest_windows.py 공개문서.hwp` — 사람 화면의 한컴 창(숨은 창 포함)·전경 창 바뀜·키보드 포커스 바뀜·남은 Hwp.exe가 모두 0이어야 통과.
 
-## 만든 문서는 검수하고 쪽 그림을 직접 본다
-1. `write`·`edit`는 저장한 뒤 저절로 검수한다: 빈 쪽·제목만 있는 쪽·쪽 끝에 홀로 남은 제목·본문 여백 밖으로 넘친 글(한컴이 있을 때),
-   남은 마크다운 기호(`**`·`#`·`|`·`` ` ``·`[글](주소)`)·깨진 따옴표(`&글&`·`&quot;`)·기본 바탕 글꼴로 떨어진 글·머리줄과 첫 칸 서식이
-   없는 표·본문보다 넓은 표, 표 합계·소계가 위 줄들을 더한 값과 다른 곳, 쪽 아래 3분의 1 넘게 빈 쪽(마지막 쪽 빼고, 경고),
-   8pt보다 작은 글·바탕과 대비가 낮은 글·셀에서 낱말 중간이 잘린 곳·표 제목이 쪽 끝에 홀로 남은 곳(경고).
-2. 오류가 있으면 종료 코드 3으로 멈춘다(파일은 저장된다). 고친 뒤 다시 만든다. `--no-check`는 사람이 결과를 따로 볼 때만.
-3. 통과해도 출력 끝 "쪽 그림:" 폴더의 PNG를 직접 열어 표 칸 너비·쪽 나뉨·그림 위치를 보고 넘긴다.
+## 문서를 만들면 반드시 검수하고 쪽 그림을 직접 본다
+1. `write`·`edit`는 저장한 뒤 저절로 검수한다. 보는 것:
+   - 빈 쪽, 제목만 있는 쪽, 쪽 끝에 홀로 남은 제목, 본문 여백 밖으로 넘친 글
+   - 남은 마크다운 기호(`**`·`#`·`|`·`` ` ``·`[글](주소)`)와 깨진 따옴표(`&취업상담&`·`&quot;`)
+   - 기본 바탕 글꼴로 떨어진 글, 머리줄·첫 셀 서식이 없는 표, 본문보다 넓은 표
+   - 쪽 아래 3분의 1 넘게 빈 쪽(마지막 쪽 빼고, 경고)
+   - 표 합계·소계가 위 줄 합과 다른 곳(`표 k(머리) 줄 r 열 c: 적힌 값 X — 더하면 Y`), 글자와 바탕 대비가 낮은 글·8pt 미만 글, 한컴 줄 배치에서 낱말 중간이 잘린 셀(「접수(/명)」 꼴, 경고), 표 제목이 쪽 끝에 홀로 남은 곳, 쪽 맨 위에 떨어진 표 주석, 한쪽에 본문 줄이 2줄 이하만 남은 쪽 걸친 표.
+2. 오류가 하나라도 있으면 종료 코드 3으로 멈춘다(파일은 저장된다). 고친 뒤 다시 만든다. `--no-check`는 사람이 결과를 따로 볼 때만 쓴다.
+3. 검수가 통과해도 끝이 아니다. 출력 끝의 "쪽 그림:" 폴더(`--check 폴더`를 주면 그 아래 `검수\`)의 PNG를 **Read로 직접 열어 보고** 넘긴다. 확인할 것: 표 셀 너비·줄 바뀜, 쪽 나뉨, 도장·그림 위치.
+4. 보고서·제출 문서는 Markdown을 `write`로 만든다. 한컴 HTML 가져오기(`--engine com`, HTML 입력)는 바탕 글꼴에 맨 표가 나오므로, 검수가 막는 것이 정상이다.
 
-## 명령
-| 하고 싶은 일 | 명령 | 한컴 필요 |
-|---|---|---|
-| 내용 읽기(Markdown, 표 유지) | `read 파일 [-o 결과.md] [--format md\|text\|json\|chunks]` — 병합 칸·안쪽 표가 있는 표는 HTML 표(rowspan·colspan), 한 칸 겉치레 표는 글로, JSON은 `병합`. 자동 번호·글머리표는 한글이 그리는 글(「1.」「가.」「●」)로 문단 앞에, 머리말·꼬리말은 본문 밖 `> 머리말: …`, 각주·미주는 그 자리에 `[^1]`·끝에 `[^1]: …`(JSON 종류 `header`·`footer`·`note`). HWP 3·HWPML·PDF·XLS(X)·DOCX·PPTX·그림은 kordoc으로 저절로. `chunks` = RAG용 구조 청크(kordoc) | 아니오 |
-| 두 문서 글 비교(문단·표 칸 단위) | `diff 원본 새파일 [--json] [-o 결과]` — 빈칸을 뺀 글자로 맞대어 띄어쓰기만 다른 곳은 「띄어쓰기만」으로 따로 센다. 표 칸은 「표2 3행 1칸」처럼 주소로. HWP·HWPX를 섞어도 된다. kordoc의 비교는 `kordoc compare` | 아니오 |
-| 공문서 표기 검수 · 개인정보 마스킹 | `lint 파일` · `redact 파일 …` (kordoc 인자 그대로, 위반이 있으면 종료 코드 1) | 아니오 |
-| 그 밖의 kordoc 명령 | `kordoc <명령> …` (generate·patch·seal·tables·crop·profile·levels·validate …) | 아니오 |
-| 문단·표 번호 보기(고칠 때 쓰는 번호) | `outline 파일` | 아니오 |
-| 받은 양식의 채울 자리 찾기 / 라벨 이름으로 채우기 | `form-map 파일 [-o 맵.json]` / `form-fill 파일 --data 값.json -o 새파일` | 아니오(직접 경로, HWP·HWPX 둘 다) |
-| **Markdown → 보고서 모양 한글 문서** | `write 글.md -o 보고서.hwpx\|.hwp [--header 머리말] [--check 폴더] [--no-polish] [--no-check]` | 아니오(.hwp 쓰기는 윈도, 한컴이 있으면 줄 배치 다듬기·쪽 그림 검수) |
-| **Markdown → 2단 논문 모양** | `write 글.md -o 논문.hwp --style paper` | 아니오 |
-| 줄 끝 낱말 잘림·벌어진 줄 다듬기 | `write`가 한컴이 있으면 저절로(잘린 문단만 자간·장평을 조금씩 줄임). 끄려면 `--no-polish` | 예 |
-| **고치기·새로 쓰기**(ops) | `edit 파일\|new -o 새파일 --ops ops.json [--op '{...}'] [--engine auto\|com\|direct] [--check 폴더]` | HWPX·새 문서는 아니오 |
-| 형식 바꾸기 | `convert 파일 -o 새파일.hwpx\|.hwp\|.md\|.pdf\|.docx\|.html\|.txt [--engine auto\|com\|direct]` | `.md`·HWPX ↔ HWP는 아니오 |
-| HTML로(쪽 그대로) | `convert 파일 -o 새파일.html` — 기본은 한컴 없이 kordoc render(쪽마다 SVG, 한 파일). 한컴 저장본은 줄 배치 그대로 그린다. hwp-tool이 고정판 kordoc에 덧댐을 넣는다(`kordoc_patch.py`: 쪽 번호 새로 매기기·홀짝 머리말, 머리말 안 쪽 번호, 다단에서 단을 넘는 표, 밑줄 친 빈칸, 단 구분선). `--engine com [--plus] [--single-file]`이면 한컴: 「HTML」이 실패하면 「HTML+」(쪽·단·머리말 위치 그대로), `--plus`는 처음부터 HTML+, `--single-file`은 CSS·그림을 HTML 안에 | 아니오(`--engine com`은 예) |
-| 쪽 그림 / 두 문서 쪽 나란히 비교 | `render 파일 -o 폴더 [--engine auto\|hancom\|kordoc]` / `compare 원본 새파일 -o 폴더` | render는 한컴이 없으면 kordoc 조판, compare는 예 |
-| 한컴으로 다시 열기·HWP↔HWPX 왕복 검사 | `check 파일 [--roundtrip 폴더]` | 예 |
-| 누름틀 보기·채우기, 한컴 JSON 왕복 | `fields`·`fill`·`export-json`·`import-json` | 예 |
-
-ops 목록과 인자: `${CLAUDE_SKILL_DIR}/reference/ops.md`. 예:
-```json
-[{"op":"p","text":"주간 보고","size":18,"bold":true,"align":"center"},
- {"op":"table.create","at":"end","data":[["항목","값"],["매출","120"]],"header":true},
- {"op":"table.insert_row","table":1,"cell":"A2","where":"below"},
- {"op":"char","find":"매출","bold":true,"color":"#1F3864"},
- {"op":"header","text":"예시 회사","align":"right"},
- {"op":"page_number","pos":"bottom-center","side":"-"}]
-```
-
-## Markdown 쓰기 (`write`)
-보고서(`--style report`, 기본)
-
-양식을 받지 않은 보고서는 내용을 아래 꼴의 Markdown으로 옮겨 `write`에 넣는다. 모양(선·기호·음영·간격·쪽 나눔)은 도구가 정하므로 글자 크기·장평을 손으로 맞추지 않는다. 색은 남색 하나(제목·표의 굵은 선·머리줄 바탕·글머리표·강조 상자)로 맞춘다.
+## 보고서 Markdown 쓰는 법
+양식을 받지 않은 보고서는 내용을 아래 꼴의 Markdown으로 옮겨 `write`에 넣는다. 모양(선·기호·음영·간격·쪽 나눔)은 도구가 정하므로 글자 크기·장평을 손으로 맞추지 않는다. 색은 한 가지(기본 남색, 아래 「표지·차례·색」에서 바꿈)로 제목·표의 굵은 선·머리줄 바탕·글머리표·강조 상자를 맞춘다.
 
 | 쓰는 것 | 나오는 모양 |
 |---|---|
@@ -104,13 +82,103 @@ ops 목록과 인자: `${CLAUDE_SKILL_DIR}/reference/ops.md`. 예:
 | 쪽 아래 3분의 1 넘게 빔 | 큰 표는 도구가 그 자리에서 나눠 싣는다. 그래도 비면 앞쪽 글을 조금 줄인다 |
 | 마지막 쪽이 반쯤 빔 | 고치지 않는다(내용 길이 탓) |
 | 차트가 자료 표와 다른 쪽 | 위 「차트」처럼 차트를 표 바로 뒤로 옮긴다 |
+| 차례 쪽 아래가 빔(경고) | 고치지 않는다(차례는 항목 수만큼만 찬다) |
 
-그 밖의 모양
-- 논문(`--style paper`): 앞머리 `---` 사이에 `title`·`title_en`·`author`·`running`·`abstract`·`keywords`·`abstract_en`·`keywords_en`. 본문 2단, `[^1]` 각주(`[^1]: 내용`), 표 바로 위 `<표 n> 제목`, 표 바로 아래 `자료: …`, 3선 표, `## 참고문헌` 아래 목록은 내어쓰기. 예: `examples/sample_paper.md`.
-- 글꼴: 보고서 제목·본문·표 맑은 고딕 · 논문 제목 HY헤드라인M, 본문 휴먼명조(없는 PC에서는 한컴이 대체 글꼴로 보인다).
-- Markdown은 언제나 이 모양으로 쓴다. 한컴 HTML 가져오기(HTML 입력, `--engine com`)는 바탕 글꼴·맨 표가 나와 검수가 막는다.
+**표지·차례·색** — Markdown 맨 앞에 `---`로 감싼 설정을 두거나, 같은 뜻의 인자를 준다(인자가 앞선다). 아무것도 주지 않으면 지금과 똑같이 나온다.
+````
+---
+theme: green          (navy 기본 · green · teal · burgundy · gray · orange · #7A1F3D 같은 색 값)
+cover: yes            (표지)
+toc: 1                (차례. 2면 ### 작은 항목까지)
+org: 운영지원팀        (표지 아래)
+date: 2026. 12. 10.   (표지 아래)
+subtitle: 결과 보고    (표지 제목 위 작은 글. 없으면 「보고서」)
+---
+````
+인자: `write x.md -o x.hwpx --cover --toc [2] --theme green|#RRGGBB`.
 
-## 양식 채우기 (`form-map`·`form-fill`)
+| 쓰는 것 | 나오는 모양 |
+|---|---|
+| `theme` | 제목 선·번호 상자·제목 띠·표의 굵은 선과 머리줄 바탕·합계 줄·글머리표·강조 상자·핵심 지표·차트 막대가 모두 그 색. 색 값을 주면 옅은 바탕과 가는 선은 흰색을 섞어 만들고, 흰 글자와 옅은 바탕 위 글자가 읽히도록(대비 4.5 이상) 진하게 고친다 |
+| `cover` | 1쪽 표지: 위 색 띠, 작은 글, 큰 제목과 짧은 선, 아래 기관·날짜(없으면 `# 제목` 다음 줄 글), 아래 색 띠. 머리말·쪽 번호 없음. 본문 첫머리 제목 상자는 다시 넣지 않는다 |
+| `toc` | 표지 다음(표지가 없으면 1쪽) 「차례」 쪽: `# 이름`·붙임은 굵은 색 글, `## 항목`은 번호와 함께, 점선 뒤 오른쪽 끝에 쪽 번호. 한컴이 있으면 한 번 배치해 제목이 놓인 쪽을 읽어 번호를 넣고 다시 배치한다. 한컴이 없거나 .hwp로 저장하면 번호 없이 항목만 넣고 한 줄로 알린다 |
+| 쪽 번호 | 표지·차례 쪽에는 없고, 본문 첫 쪽이 1 |
+
+## 내용·구조 검수
+한컴 없이 HWPX를 한 번 읽어 구조·숫자·글·참조·인쇄를 검사한다. 9쪽 문서 0.1초. 소스는 `rs/hwp-check/`(모델 `model.rs`, 검사 `checks/`).
+- `hwp-check 문서.hwpx [--options 설정.json] [--only 이름,이름] [--skip 이름,이름]` → 찾은 문제를 JSON 배열로. `--list`는 검사 목록.
+- Python에서는 `hwp_qa_content.content_checks(경로, options)`.
+- 검사 이름: nested(표 안의 표) · narrow(6mm보다 좁은 셀에 글) · picture(셀·본문보다 넓은 그림, 오류) · grid(셀이 표 격자를 빈틈없이 덮지 않음, 오류) · lines(0.3~4mm 어긋난 세로선, 한 표 안과 이어진 두 표) · blank(빈 문단 3개 이상, 공백 5개 이상으로 맞춤) · placeholder(○○·OO·XXX·{{…}}·[내용]·(작성)·TBD·입력하세요·셀에 ?만, 오류) · rate(합격률=합격÷응시, 응시율=응시÷접수, 비율=값÷합계) · pctsum(비율·구성비 열 합이 100이 아님) · mismatch(같은 이름의 값이 표와 본문에서 다름) · long(120자 넘는 문장) · endings(같은 문단 모양에서 …다/…습니다/…음·함 섞임) · terms(데이타/데이터 같은 표기, 붙여 쓰기·띄어 쓰기 섞임) · typo(을를, 같은 낱말 두 번, 겹친 공백, 마침표·쉼표 앞 공백, 괄호·따옴표 짝) · notation(날짜·%·단위 표기 섞임) · captions(〈표 n〉·〈그림 n〉 번호 겹침·건너뜀·없는 번호 가리킴) · citations(빈 각주, [n]·(이름, 연도) 인용과 참고문헌 목록 대조) · fonts(허용 목록 밖 글꼴, 글꼴 가족 4개 이상) · gray(흑백으로 찍으면 구분 안 되는 표 배경색) · fixed(설정에 적은 고정 문구, 오류).
+- 설정 JSON: `{"fonts": ["글꼴"], "terms": [["틀린 표기", "맞는 표기"]], "sentence_max": 120, "must_contain": ["…"], "must_not_contain": ["…"], "frozen": [{"text": "…"}], "disable": ["long"], "enable": []}`.
+- 문제마다 자리(본문 문단 번호는 0부터, 표 번호, 셀 주소)와 할 일을 쓰고, 문서 글은 30자까지만 옮긴다.
+- 셀 높이는 보지 않는다. 파일에 적힌 높이는 최소값이라 한컴이 글에 맞춰 늘린다.
+
+## 명령
+| 하고 싶은 일 | 명령 | 한컴 필요 |
+|---|---|---|
+| 내용 읽기(Markdown, 표 유지) | `read 파일 [-o 결과.md] [--format md|text|json|chunks]` — 병합 셀·안쪽 표가 있는 표는 HTML 표(rowspan·colspan), 한 셀 겉치레 표는 글로, JSON은 `병합`. 자동 번호·글머리표는 한글이 그리는 글(「1.」「가.」「●」)로 문단 앞에, 머리말·꼬리말은 본문 밖 `> 머리말: …`, 각주·미주는 그 자리에 `[^1]`·끝에 `[^1]: …`(JSON 종류 `header`·`footer`·`note`). HWP 3·HWPML·PDF·XLS(X)·DOCX·PPTX·그림은 kordoc으로 저절로. `chunks` = RAG용 구조 청크(kordoc) | 아니오 |
+| 두 문서 글 비교(문단·표 셀 단위) | `diff 원본 새파일 [--json] [-o 결과]` — 빈 곳 뺀 글자로 맞대 띄어쓰기만 다른 곳은 「띄어쓰기만」으로 따로 셈, 표 셀은 「표2 3행 1개 셀」 주소(hwp_diff.py). kordoc 것은 `kordoc compare` | 아니오 |
+| 공문서 표기 검수 · 개인정보 마스킹 | `lint 파일` · `redact 파일 …` (kordoc 인자 그대로, 위반이 있으면 종료 코드 1) | 아니오 |
+| 그 밖의 kordoc 명령 | `kordoc <명령> …` (generate·patch·seal·tables·crop·profile·levels·validate …) | 아니오 |
+| 문단·표 번호 보기(고칠 때 쓰는 번호) | `outline 파일` | 아니오 |
+| **고치기·새로 쓰기**(아래 ops) | `edit 파일|new -o 새파일 --ops ops.json [--check 폴더]` | HWPX·새 문서는 직접. HWP가 끼면 한컴(HWP→HWP 바꾸기·누름틀만이면 직접), `action` 명령은 한컴 |
+| 쪽 그림 / 두 문서 쪽 나란히 비교 | `render 파일 -o 폴더 [--engine auto|hancom|kordoc]` / `compare 원본 새파일 -o 폴더` | render는 한컴이 없으면 kordoc 조판, compare는 예 |
+| 한컴으로 다시 열기·HWP↔HWPX 왕복 검사 | `check 파일 [--roundtrip 폴더]` | 예 |
+| 한컴 액션·파라미터셋 찾아보기(한글 낱말로) | `actions "각주 넣기" [--items]` — 액션 1,667개. 이름·한글 설명·낱말로 찾고(낱말 여럿은 모두 든 것, 넣기·입력·삽입 같은 말은 같게 본다), `--items`는 설정 항목의 자료형·기본값·설명 | 아니오 |
+| 형식 바꾸기 | `convert 파일 -o 새파일.pdf|.hwpx|.hwp|.docx|.html|.txt|.md [--engine auto|com|direct]` | `.md`·HWPX ↔ HWP(`--engine direct`, 한컴 없으면 저절로)는 아니오 |
+| HTML로 | `convert 파일 -o 새파일.html` (한컴 없이, 기본) · `--engine com [--plus] [--single-file]` | 기본 = 직접 경로: kordoc render(쪽마다 SVG, 한 파일, 한컴 저장본은 줄 배치 그대로). hwp-tool이 고정 버전 kordoc에 쪽 번호 덧댐(`kordoc_patch.py`: newNum → 홀짝 머리말·글 안 쪽 번호). `--engine com` = 한컴: 「HTML」 실패 시 「HTML+」, `--plus`=처음부터 HTML+, `--single-file`=CSS·그림을 안에 |
+| Markdown로 새 문서(보고서·논문 모양 + 검수) | `write 입력.md -o 새파일.hwp|.hwpx [--style report|paper] [--check 폴더] [--no-polish] [--no-check]` | 아니오(한컴이 있으면 줄 배치 다듬기·쪽 그림 검수를 숨긴 데스크톱에서) |
+| HTML로 새 문서 | `write 입력.html -o 새파일.hwp` | 예 |
+| 누름틀 보기·채우기, 한컴 JSON 왕복 | `fields`·`fill`·`export-json`·`import-json` | 예 |
+| 받은 양식의 채울 자리 찾기 / 라벨 이름으로 채우기 | `form-map 파일 [-o 맵.json]` / `form-fill 파일 --data 값.json -o 새파일` | 아니오(직접 경로, HWP·HWPX 둘 다) |
+| 문서 마무리 조판(단·단 균형·낱말 끊김·제목 붙이기·외톨이 줄·N쪽 맞춤·장 앞 쪽 나눔) | `typeset 파일 -o 새파일 [--columns N] [--balance] [--fix-words] [--keep-headings] [--no-orphans] [--fit-pages N] [--break-before 정규식] [--all]` | 예 |
+
+## 조판 (`typeset`)
+아무 문서(HWP·HWPX)나 사람이 마무리할 때 손으로 하는 일을 한다. 고른 일만 아래 순서로 한 번씩 돌고, 일마다 무엇을 몇 곳 바꿨는지 한 줄씩 쓴다. 같은 명령을 결과에 다시 돌리면 바뀌는 것이 없다(마지막 줄 「바뀐 곳 합계 0」). 줄 배치는 숨긴 한컴으로 확인한다.
+
+| 차례 | 인자 | 하는 일 |
+|---|---|---|
+| 1 | `--columns N [--gap-mm 8] [--line] [--section k]` | 본문(또는 k번째 구역)을 N단으로, 단 사이 선 |
+| 2 | `--break-before "정규식"` | 맞는 문단 앞에서 쪽을 나눔(장 시작) |
+| 3 | `--keep-headings` | 제목(개요 스타일·개요 문단, 한 줄짜리 제목 띠 표, 짧고 「다·요·음·함」으로 끝나지 않는 문단)에 「다음 문단과 함께」 |
+| 4 | `--no-orphans` | 모든 문단 모양에 「외톨이 줄 보호」(첫 줄·끝 줄이 홀로 쪽에 남지 않게) |
+| 5 | `--fit-pages N` | N쪽에 들 때까지 문단 간격(75→50→25→0%) → 줄 간격(-10%씩, 130%까지) → 자간(-2%씩, -8%까지) → 본문 글자(-0.5pt씩, 9pt까지). 못 맞추면 그렇다고 쓰고 아무것도 바꾸지 않음. 표 너비는 건드리지 않음 |
+| 6 | `--fix-words [--max-squeeze 10] [--max-stretch 10]` | 줄 끝에서 잘린 낱말을 그 줄 자간으로 맞춤(`fit_words`) |
+| 7 | `--balance` | 여러 단 구역마다 마지막 쪽의 단 높이를 고르게(문단 앞 단 나눔으로, 「다음 문단과 함께」로 묶인 문단·표·그림은 떼지 않음). 문단 한가운데서는 나누지 않으므로 차이는 문단 하나 높이까지 남을 수 있음 |
+| | `--all` | 3·4·6·7 |
+
+- 검증: `python test_typeset.py [결과 폴더]`. 일마다 문제가 있는 입력을 만들고, 고친 뒤 한컴 줄 배치로 확인하고, 두 번째 실행이 바꾸는 것이 없는지 본다.
+
+## 도구에 없는 기능은 한컴 액션으로 (`action`)
+사람이 한글에서 메뉴·단축키로 하는 일은 액션으로 한다. 위 ops에 없는 기능(각주·메모·책갈피·차례·덧말·교정부호·개체 속성 등)은 이 길로 쓴다.
+1. `actions "메모 넣기"`로 액션 이름을 찾는다. 설정이 있는 액션은 `--items`로 항목을 본다.
+2. `edit`의 ops에 `{"op":"action","name":"이름","items":{…}}`를 적는다. 자리는 다른 ops처럼 `find`·`para`·`cells`·`after`·`before`·`cell`로 준다(커서를 그 자리에 두거나 그 글을 고른 뒤 실행).
+3. 액션은 커서 상태를 이어 쓴다. 여러 개를 차례로 적으면 사람이 누르는 순서 그대로 된다.
+```json
+[{"op":"action","name":"InsertFootnote","after":"48,210건"},
+ {"op":"action","name":"InsertText","items":{"Text":"각주 글"}},
+ {"op":"action","name":"CloseEx"},
+ {"op":"action","name":"CharShape","find":"고객센터","items":{"TextColor":255,"Bold":1}}]
+```
+대화상자를 여는 액션(이름이 `…Dlg`·`…Dialog`로 끝나는 것)은 쓰지 않는다. 같은 일을 하는 설정 있는 액션을 쓴다. 한컴오피스가 있는 윈도에서 돌고, 한글 창은 뜨지 않는다.
+
+## 메모·책갈피·덧말·차례·캡션·미주 (한컴 경로, `--engine com`)
+자주 쓰는 일은 액션을 이어 적지 않고 한 줄 명령으로 한다. 넣은 것이 실제로 늘었는지 세어 보고, 안 늘었으면 실패한다.
+```json
+[{"op":"memo","find":"운영지원팀","text":"확인 필요"},
+ {"op":"bookmark","name":"결과","after":"(결과)"},
+ {"op":"ruby","find":"고객센터","text":"콜센터"},
+ {"op":"endnote","after":"48,210건","text":"집계 기준"},
+ {"op":"caption","table":2,"text":"월별 상담 건수"},
+ {"op":"toc","levels":2}]
+```
+- `toc`은 `개요 1`~`개요 n` 스타일이나 개요 수준이 있는 문단을 모아 제목과 쪽 번호를 넣는다. 그런 문단이 없으면 실패한다. 한컴의 `MakeContents`는 한컴 2024에서 멈추거나 빈 차례를 만들어 쓰지 않는다.
+- `track_changes`는 기록 상태 보기와 모두 받기·버리기만 된다. 기록을 켜는 한컴 액션은 찾지 못했다.
+- `action`에 `expect`를 주면 결과를 확인한다: `{"ctrl":"fn","delta":1}`(개체 이름은 결과 줄의 영어 이름: tbl·fn·en·gso·%%me·bokm·tdut 등), `{"chars":"+"}`, `{"pages":0}`.
+- 대화상자를 여는 액션 14개는 `data/actions.json`에 `"dialog": true`로 적혀 있어 미리 막고, 대신 쓸 액션이 있으면 `use`로 알려 준다. 적혀 있지 않은 액션이 대화상자를 열면 `timeout`초(기본 8) 뒤 닫고 `대화상자가 열려 멈춤: <이름>`으로 실패한다.
+- 이 명령들은 지금 `--engine com`을 붙여야 한컴 경로로 간다(`action`만 저절로 한컴 경로로 감).
+
+## 양식 채우기
 셀 주소를 하나씩 적지 않고 라벨·머리 이름으로 채운다. 양식은 HWPX·HWP 모두(HWP는 `hwp5_to_hwpx`로 바꿔 자리를 찾는다).
 1. `form-map 양식.hwpx` — 채울 자리와 채울 값의 뼈대(`skeleton`)를 JSON으로 낸다. 자리마다 표 번호·셀 주소가 있어 눈으로 확인할 수 있다.
    - `cells`: 라벨 셀(짧은 글) → 오른쪽 빈 셀(머리 줄 모양이면 아래 빈 셀). 같은 라벨이 또 있으면 `#2`가 붙는다.
@@ -130,27 +198,23 @@ ops 목록과 인자: `${CLAUDE_SKILL_DIR}/reference/ops.md`. 예:
    - 한계: 이미 채워진 문서에 쓰면 값이 라벨로 잡힐 수 있다(양식에만 쓴다). 병합 셀 줄이 있는 표는 줄을 늘리지 못한다. 줄 배치는 한컴이 열 때 다시 짠다.
 
 ## 엔진
-- **직접 경로**(`--engine direct`, 한컴이 없으면 저절로): HWPX를 XML로 고친다. `action` 명령은 없다.
-  - HWP를 받아 HWPX로 저장: `hwp5_to_hwpx`로 바꾼 뒤 모든 명령을 쓸 수 있다.
-  - HWP를 받아 HWP로 저장: `replace`·`fill`만이면 레코드를 직접 고치고(서식 그대로), 다른 명령은 HWPX로 바꿔 고친 뒤 `hwpx2hwp`로 다시 HWP를 쓴다. HWP 파일 쓰기는 지금 윈도(pywin32)에서만 된다.
-  - 줄 배치: 직접 경로 결과는 한컴이 있으면 한 번 열어 저장해 줄 배치를 써 둔다(`--layout auto`). `--layout none`이면 줄 배치 없이 두고, 한컴 데스크톱은 열 때 다시 짠다.
-- **한컴 경로**(한컴오피스가 있는 윈도): HWP·HWPX 모두, 한컴 액션까지. 숨긴 데스크톱에서 한글을 새로 띄우고 그 프로세스만 닫는다.
-- `--engine auto`는 HWP가 끼면 한컴 경로를 고른다. 한컴 없이 하려면 `--engine direct`.
+- **한컴 경로**(한컴오피스 있는 PC, 기본): HWP·HWPX 모두. 한글을 창 없이 새로 띄우고, 그 창의 프로세스만 닫는다(이미 열린 한글·다른 작업의 한글은 그대로).
+- **직접 경로**(`--engine direct` 또는 한컴 없을 때): HWPX를 XML로 고친다(0.1~0.5초). `action` 명령은 없다.
+  - HWP를 받아 **HWP로** 저장하면(`-o x.hwp`): `replace`(문서 전체)·`fill`만이면 레코드를 직접 고친다(서식·배치 그대로). 다른 명령이 있으면 우리 변환기로 HWPX로 바꿔 고친 뒤 다시 HWP로 쓴다(`hwp5_to_hwpx` → 고치기 → `hwpx2hwp`).
+  - HWP를 받아 **HWPX로** 저장하면 `hwp5_to_hwpx`로 바꾼 뒤 모든 명령을 쓸 수 있다(실패하면 vendor/hwp2hwpx).
+  - `--engine auto`는 HWP가 끼면 여전히 한컴 경로를 고른다. 직접 경로를 쓰려면 `--engine direct`.
 
-## 시험지 (`exam`, 한컴 줄 배치를 쓰므로 한컴이 있는 윈도)
-| 하고 싶은 일 | 명령 |
-|---|---|
-| 문항을 양식에 배정해 초안(조판까지) | `exam build 문항.json --form 양식설정.json --template 양식.hwpx -o 시험지.hwp [--report 보고서.md]` |
-| 점검(10가지, 보고서에는 문항 글 없이 번호·위치만) | `exam check 시험지.hwp --form 양식설정.json [-o 보고서.md]` |
-| 편집본 자동 고침 + 다시 조판 + 점검 | `exam fix 편집본.hwp --form 양식설정.json -o 고친본.hwp` |
-| 편집 전·후 바뀐 곳 | `exam diff 전.hwp 후.hwp --form 양식설정.json [-o 이력.csv]` |
-
-- 예시 양식: `scripts/forms/example.json` + `scripts/forms/example_template.hwpx`(만드는 스크립트 `examples/make_exam_template.py`), 예시 문항 `examples/exam_items.json`. 다른 양식은 설정 파일을 복사해 구역·단 수·표 크기·칸 위치·과목 띠·쪽수 표기를 맞춘다.
-- 문항.json: `{"과목": [[{"문두": 글, "상자": [줄…]|null, "표": {"제목", "머리", "칸", "아래 줄"}|null, "보기": [글×4]}, …], …]}`.
+## 지킬 것
+- 원본은 고치지 않는다. `-o`가 원본과 같으면 멈춘다. 암호 문서는 열지 않는다.
+- 업무 문서(응시자 명단·시험 문항 등)는 읽은 내용을 대화·외부로 옮기지 않는다.
+- 고친 뒤에는 `--check 폴더`로 쪽 그림을 원본과 나란히 보고, 다시 열기·왕복 결과를 확인한다.
 
 ## 한계
-- 직접 경로가 아직 옮기지 못하는 개체: OLE·글맵시·차트·비디오·개체 연결선·캔버스·그림 효과·기울어진 그림자 여백 — 만나면 경고로 알린다.
-- HWP 파일 쓰기(HWPX→HWP, HWP 직접 고치기)는 윈도에서만. 읽기와 HWP→HWPX는 모든 OS.
-- 한컴 '모두 바꾸기'는 자동화에서 선택 범위를 무시한다 → 범위 바꾸기는 찾은 곳을 하나씩 바꾼다.
-- 한글 줄 나눔 값 이름이 거꾸로다(`BREAK_WORD`=어절, `KEEP_WORD`=글자). 좁은 표 칸에서 낱말이 끊기면 `word_wrap:"word"`.
-- 한컴 2024 COM은 Markdown 형식 저장을 받지 않는다(Markdown은 직접 경로 `write`로).
+- 한컴 없는 PC에서 HWP→HWPX는 우리 변환기를 쓴다(공개 문서 116개를 한컴으로 그려 쪽 수·화소 같음). 우리 변환기가 실패해 vendor/hwp2hwpx로 넘어가면 묶음 도형을 빈 껍데기로 써서 한컴이 죽으므로 빈 묶음 도형은 빼고 알린다. 쪽 나눔·표지 감추기·위첨자도 잃는다.
+- 배포용·암호 문서는 안 연다.
+- 한컴 '모두 바꾸기'는 자동화에서 선택 범위를 무시한다 → 범위 바꾸기는 찾은 곳을 하나씩 바꾼다(느릴 수 있음).
+- 직접 경로 범위 바꾸기의 `after`·`before`는 본문 문단에서만. 찾기는 개체(표·그림)를 넘어 이어지지 않는다.
+- Markdown 필터는 한컴 2024 COM에서 막혀 있다(쓰기는 HTML로 우회).
+- 한글 줄 나눔: 한컴 파일 값 이름이 거꾸로다(`BREAK_WORD`=어절, `KEEP_WORD`=글자). 좁은 표 셀에서 낱말이 중간에 끊기면 `word_wrap:"word"`.
+- 표에 `rowCnt`·`colCnt`가 없으면 한컴이 파일을 못 연다 → 직접 경로는 저장할 때 채운다.
+

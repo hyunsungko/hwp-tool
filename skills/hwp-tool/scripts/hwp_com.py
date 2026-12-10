@@ -33,6 +33,207 @@ def cell_name(c, r):
 
 NO_WINDOW = 0x08000000
 
+CTRL_NAMES = {"tbl": "표", "fn": "각주", "en": "미주", "gso": "그림·도형", "eqed": "수식", "head": "머리말",
+              "foot": "꼬리말", "bokm": "책갈피", "%bmk": "블록 책갈피", "%clk": "누름틀", "%%me": "메모", "tdut": "덧말", "atno": "자동 번호",
+              "%hlk": "하이퍼링크", "pgnp": "쪽 번호", "pghd": "감추기", "secd": "구역", "cold": "단", "nwno": "새 번호",
+              "idxm": "찾아보기 표시", "tcmt": "숨은 설명", "form": "양식 개체", "pages": "쪽", "chars": "글자"}
+
+
+FMT_FLAGS = {"bold": ("굵게", "<BOLD"), "italic": ("기울임", "<ITALIC"), "underline": ("밑줄", "<UNDERLINE"),
+             "strike": ("취소선", "<STRIKEOUT")}
+FMT_VALUES = {"size": "크기", "color": "글자색", "font": "글꼴", "align": "정렬", "line_spacing": "줄 간격",
+              "indent": "들여쓰기", "left": "왼쪽 여백"}
+FMT_LABELS = {**{k: v[0] for k, v in FMT_FLAGS.items()}, **FMT_VALUES}
+ALIGN_KO = {"Justify": "양쪽", "Left": "왼쪽", "Right": "오른쪽", "Center": "가운데", "Distribute": "배분",
+            "DistributeSpace": "나눔"}
+_BODY_RX = re.compile(r'<P [^>]*?ParaShape="(\d+)"[^>]*?(/?)>|</P>|<TEXT CharShape="(\d+)"[^>]*?(/?)>|</TEXT>|<CHAR>([^<]*)</CHAR>')
+
+
+def _attrs(tag):
+    return dict(re.findall(r'(\w+)="([^"]*)"', tag))
+
+
+def format_census(x):
+    m = re.search(r'<FONTFACE [^>]*Lang="Hangul"[^>]*>(.*?)</FONTFACE>', x, re.S)
+    fonts = re.findall(r'<FONT [^>]*Name="([^"]*)"', m.group(1)) if m else []
+    cs, ps = {}, {}
+    for m in re.finditer(r'<CHARSHAPE ([^>]*)>(.*?)</CHARSHAPE>', x, re.S):
+        a, body = _attrs(m.group(1)), m.group(2)
+        f = re.search(r'<FONTID Hangul="(\d+)"', body)
+        c = int(a.get("TextColor", 0))
+        cs[a.get("Id")] = (("size", f"{int(a.get('Height', 0)) / 100:g}pt"),
+                           ("color", f"#{c & 255:02X}{c >> 8 & 255:02X}{c >> 16 & 255:02X}"),
+                           ("font", fonts[int(f.group(1))] if f and int(f.group(1)) < len(fonts) else "?"),
+                           *((k, tag in body) for k, (_, tag) in FMT_FLAGS.items()),
+                           ("rest", re.sub(r' Id="\d+"', "", m.group(0))))
+    for m in re.finditer(r'<PARASHAPE ([^>]*)>(.*?)</PARASHAPE>', x, re.S):
+        a = _attrs(m.group(1))
+        mg = _attrs((re.search(r"<PARAMARGIN [^>]*>", m.group(2)) or re.match("", "")).group(0))
+        unit = "%" if mg.get("LineSpacingType", "Percent") == "Percent" else ""
+        ps[a.get("Id")] = (("align", ALIGN_KO.get(a.get("Align"), a.get("Align"))),
+                           ("line_spacing", mg.get("LineSpacing", "?") + unit),
+                           ("indent", mg.get("Indent", "0")), ("left", mg.get("Left", "0")),
+                           ("rest", re.sub(r' Id="\d+"', "", m.group(0))))
+    out, cst, pst = {}, [], []
+    for m in _BODY_RX.finditer(x, max(0, x.find("<BODY"))):
+        pid, pclose, cid, cclose, txt = m.groups()
+        tok = m.group(0)
+        if pid is not None:
+            if not pclose:
+                pst.append(ps.get(pid))
+                out[("p", pst[-1])] = out.get(("p", pst[-1]), 0) + 1
+        elif tok == "</P>":
+            pst and pst.pop()
+        elif cid is not None:
+            if not cclose:
+                cst.append(cs.get(cid))
+        elif tok == "</TEXT>":
+            cst and cst.pop()
+        elif txt and cst:
+            n = len(re.sub(r"&#?\w+;", "_", txt))
+            out[("c", cst[-1])] = out.get(("c", cst[-1]), 0) + n
+            if pst:
+                out[("p", pst[-1])] = out.get(("p", pst[-1]), 0) + n
+    return out
+
+
+def format_changes(a, b):
+    facts = {}
+    for kind, whole in (("c", "글자 모양 바뀜"), ("p", "문단 모양 바뀜")):
+        moved = {}
+        for attr in ("rest",) + tuple(FMT_LABELS):
+            delta = {}
+            for side, sign in ((a, -1), (b, 1)):
+                for (t, key), n in side.items():
+                    look = dict(key or ())
+                    if t == kind and attr in look:
+                        delta[look[attr]] = delta.get(look[attr], 0) + sign * n
+            if min(sum(d for d in delta.values() if d > 0), -sum(d for d in delta.values() if d < 0)):
+                moved[attr] = delta
+        named = {k: d for k, d in moved.items() if k != "rest"}
+        for attr, delta in named.items():
+            if attr in FMT_FLAGS:
+                facts[FMT_LABELS[attr]] = delta.get(True, 0)
+            else:
+                facts.update({f"{FMT_LABELS[attr]} {v}": d for v, d in delta.items() if d > 0})
+        if "rest" in moved and not named:
+            facts[whole] = sum(d for d in moved["rest"].values() if d > 0)
+    return facts
+
+
+def say_changes(ch):
+    if not ch:
+        return "바뀐 것 없음"
+    out = [f"{CTRL_NAMES.get(k, k)} {v:+d}" for k, v in ch.items() if k != "format"]
+    out += [f"{k} {v:+d}자" for k, v in ch.get("format", {}).items()]
+    return ", ".join(out)
+
+
+def _meets(want, got):
+    if want in ("+", "-"):
+        return got > 0 if want == "+" else got < 0
+    return got == int(want)
+
+
+def check_expect(expect, ch):
+    rules = [(k, expect[k]) for k in ("pages", "chars") if k in expect]
+    if "ctrl" in expect:
+        rules.append((expect["ctrl"], expect.get("delta", "+")))
+    for key, want in rules:
+        got = ch.get(key, 0)
+        if not _meets(want, got):
+            raise RuntimeError(f"기대와 다름: {CTRL_NAMES.get(key, key)} {want} 기대, 실제 {got:+d} ({say_changes(ch)})")
+    fmt = ch.get("format", {})
+    if "format" in expect and bool(expect["format"]) != bool(fmt):
+        raise RuntimeError(f"기대와 다름: 모양 {'바뀜' if expect['format'] else '그대로'} 기대 ({say_changes(ch)})")
+    for key, want in expect.items():
+        if key not in FMT_LABELS:
+            continue
+        label = FMT_LABELS[key]
+        if key in FMT_FLAGS:
+            got, ok = fmt.get(label, 0), None
+        elif str(want) in ("+", "-"):
+            got = sum(v for k, v in fmt.items() if k.startswith(label + " "))
+            ok = got > 0 if want == "+" else False
+        else:
+            got = fmt.get(f"{label} {want}", 0)
+            ok = got > 0
+        if not (ok if ok is not None else _meets(want, got)):
+            raise RuntimeError(f"기대와 다름: {label} {want} 기대, 실제 {got:+d}자 ({say_changes(ch)})")
+
+
+_ACTIONS = None
+
+
+def action_info(name):
+    global _ACTIONS
+    if _ACTIONS is None:
+        import json
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "actions.json")
+        _ACTIONS = json.load(open(p, encoding="utf-8"))["actions"]
+    return _ACTIONS.get(name) or {}
+
+
+class DialogWatch:
+
+    def __init__(self, pid, timeout):
+        self.pid, self.timeout = pid, float(timeout)
+        self.closed, self.killed = [], False
+
+    def _windows(self):
+        import ctypes.wintypes as W
+        u = ctypes.windll.user32
+        out = {}
+
+        def cb(hwnd, lp):
+            pid = ctypes.c_ulong()
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == self.pid:
+                cls = ctypes.create_unicode_buffer(256)
+                u.GetClassNameW(hwnd, cls, 256)
+                if u.IsWindowVisible(hwnd) or cls.value == "#32770":
+                    title = ctypes.create_unicode_buffer(256)
+                    u.GetWindowTextW(hwnd, title, 256)
+                    out[hwnd] = title.value or cls.value
+            return True
+        u.EnumWindows(ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)(cb), 0)
+        return out
+
+    def __enter__(self):
+        import threading
+        self.before = set(self._windows()) if self.pid else set()
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        return self
+
+    def _run(self):
+        if not self.pid or self.done.wait(self.timeout):
+            return
+        u = ctypes.windll.user32
+        give_up = time.time() + 6
+        while not self.done.is_set():
+            for hwnd, title in self._windows().items():
+                if hwnd not in self.before:
+                    if title not in self.closed:
+                        self.closed.append(title)
+                    u.PostMessageW(hwnd, 0x0111, 2, 0)
+                    u.PostMessageW(hwnd, 0x0010, 0, 0)
+            if time.time() > give_up:
+                self.killed = True
+                subprocess.run(["taskkill", "/PID", str(self.pid), "/F"], capture_output=True, creationflags=NO_WINDOW)
+                return
+            self.done.wait(0.5)
+
+    def __exit__(self, *exc):
+        self.done.set()
+        self.thread.join()
+        if self.closed or self.killed:
+            what = ", ".join(self.closed) or "이름 없는 창"
+            tail = " (닫지 못해 한글을 끔)" if self.killed else ""
+            raise RuntimeError(f"대화상자가 열려 멈춤: {what}{tail}")
+        return False
+
 
 def _hwp_pids():
     out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Hwp.exe", "/FO", "CSV", "/NH"], capture_output=True,
@@ -44,6 +245,16 @@ _SHARED = None
 
 
 def _start():
+    import sys
+    import hwp_timing
+    t = time.perf_counter()
+    hwp, pid = _launch()
+    if hwp_timing.on():
+        print(f"[시간] 한컴 켜기 pid={pid}: {time.perf_counter() - t:.2f}초", file=sys.stderr, flush=True)
+    return hwp, pid
+
+
+def _launch():
     import hwp_hidden
     if not hwp_hidden.on_hidden():
         raise RuntimeError("한컴 경로는 숨긴 데스크톱에서만 엽니다: python hwp_hidden.py 스크립트.py … 로 실행하세요")
@@ -247,14 +458,18 @@ class ComDoc:
             raise ValueError(f"표 {n}번이 없습니다(표 {len(tbls)}개)")
         self.body()
         me = self._anchor(tbls[n - 1])
-        L = 1
-        while self.hwp.SetPos(L, 0, 0) and self.hwp.GetPos()[0] == L:
-            pc = self.hwp.ParentCtrl
-            if pc is not None and pc.CtrlID == "tbl" and self._anchor(pc) == me:
-                break
+        L, miss = 1, 0
+        while miss < 64:
+            if self.hwp.SetPos(L, 0, 0) and self.hwp.GetPos()[0] == L:
+                miss = 0
+                pc = self.hwp.ParentCtrl
+                if pc is not None and pc.CtrlID == "tbl" and self._anchor(pc) == me:
+                    break
+            else:
+                miss += 1
             L += 1
         else:
-            raise RuntimeError(f"표 {n}번의 칸을 찾지 못했습니다")
+            raise RuntimeError(f"표 {n}번의 셀을 찾지 못했습니다")
         cells, lists = {}, set()
         while self.hwp.SetPos(L, 0, 0) and self.hwp.GetPos()[0] == L:
             pc = self.hwp.ParentCtrl
@@ -369,20 +584,69 @@ class ComDoc:
             raise ValueError("모르는 명령: " + o["op"])
         return f(o)
 
+    def hwp_pid(self):
+        if not getattr(self, "_pid", None):
+            h = ctypes.c_ulong()
+            ctypes.windll.user32.GetWindowThreadProcessId(ctypes.c_void_p(self.hwp.XHwpWindows.Item(0).WindowHandle), ctypes.byref(h))
+            self._pid = h.value
+        return self._pid
+
+    def snapshot(self):
+        n, c = {}, self.hwp.HeadCtrl
+        c = c._oleobj_ if c else None
+        if c:
+            ids, nxt = c.GetIDsOfNames("CtrlID"), c.GetIDsOfNames("Next")
+        while c:
+            k = c.Invoke(ids, 0, 2, 1)
+            if k:
+                n[k] = n.get(k, 0) + 1
+            c = c.Invoke(nxt, 0, 2, 1)
+        return {"pages": self.hwp.PageCount, "chars": len(self.hwp.GetTextFile("UNICODE", "") or ""), "ctrl": n,
+                "format": format_census(self.hwp.GetTextFile("HWPML2X", "") or "")}
+
+    @staticmethod
+    def changes(a, b):
+        ch = {k: b[k] - a[k] for k in ("pages", "chars") if b[k] != a[k]}
+        for k in sorted(set(a["ctrl"]) | set(b["ctrl"])):
+            d = b["ctrl"].get(k, 0) - a["ctrl"].get(k, 0)
+            if d:
+                ch[k] = d
+        fmt = format_changes(a["format"], b["format"])
+        if fmt:
+            ch["format"] = fmt
+        return ch
+
+    def checked(self, label, fn, expect=None):
+        s0 = self.snapshot()
+        fn()
+        ch = self.changes(s0, self.snapshot())
+        if expect:
+            check_expect(expect, ch)
+        return f"{label}: {say_changes(ch)}"
+
     def op_action(self, o):
+        name = o["name"]
+        info = action_info(name)
+        if info.get("dialog"):
+            use = f" 같은 일은 {info['use']}(으)로 하세요." if info.get("use") else ""
+            raise ValueError(f"{name}은(는) 대화상자를 열어 멈추는 액션이라 쓰지 않습니다.{use}")
+
         def go():
-            ok = self.action(o["name"], o.get("items"))
+            with DialogWatch(self.hwp_pid(), o.get("timeout", 8)):
+                ok = self.action(name, o.get("items"))
             if not ok and not o.get("allow_false"):
-                raise RuntimeError(f"액션 {o['name']} 결과가 False")
-        if any(k in o for k in ("find", "para", "cells", "all")):
-            for _ in self.each_target(o):
+                raise RuntimeError(f"액션 {name} 결과가 False")
+
+        def all_targets():
+            if any(k in o for k in ("find", "para", "cells", "all")):
+                for _ in self.each_target(o):
+                    go()
+            elif any(k in o for k in ("at", "after", "before", "para_end", "cell")):
+                self.goto(o)
                 go()
-        elif any(k in o for k in ("at", "after", "before", "para_end", "cell")):
-            self.goto(o)
-            go()
-        else:
-            go()
-        return "액션 " + o["name"]
+            else:
+                go()
+        return self.checked("액션 " + name, all_targets, o.get("expect"))
 
     CHAR_KEYS = ("font", "size", "color", "bold", "italic", "underline", "strike", "shade", "spacing", "ratio",
                  "superscript", "subscript")
@@ -784,12 +1048,183 @@ class ComDoc:
         self.body()
 
     def op_footnote(self, o):
-        self._note(o, "InsertFootnote")
-        return "각주"
+        return self.checked("각주", lambda: self._note(o, "InsertFootnote"), {"ctrl": "fn", "delta": 1})
 
     def op_endnote(self, o):
-        self._note(o, "InsertEndnote")
-        return "미주"
+        return self.checked("미주", lambda: self._note(o, "InsertEndnote"), {"ctrl": "en", "delta": 1})
+
+    def select_target(self, o):
+        if "find" in o:
+            if not self.find(o["find"], nth=int(o.get("nth", 1)), regex=o.get("regex", False)):
+                raise ValueError(f"'{o['find']}'을(를) 찾지 못했습니다")
+        elif "para" in o:
+            p = o["para"]
+            if not self.select_paras(*((p, p) if isinstance(p, int) else (p[0], p[-1]))):
+                raise ValueError(f"문단 {p}이 없습니다")
+        else:
+            raise ValueError("대상이 없습니다(find 또는 para)")
+
+    def op_memo(self, o):
+        def go():
+            self.select_target(o)
+            if not self.run("InsertFieldMemo"):
+                raise RuntimeError("메모 넣기 실패")
+            self.text(o["text"])
+            self.body()
+        return self.checked("메모", go, {"ctrl": "%%me", "delta": 1})
+
+    def op_bookmark(self, o):
+        def go():
+            if "find" in o or "para" in o:
+                self.select_target(o)
+            else:
+                self.goto(o)
+            if not self.action("Bookmark", {"name": o["name"], "Command": 0}):
+                raise RuntimeError("책갈피 넣기 실패")
+            self.body()
+        if o["name"] in self.bookmarks():
+            raise ValueError(f"책갈피 '{o['name']}'이(가) 이미 있습니다")
+        s0 = self.snapshot()
+        go()
+        ch = self.changes(s0, self.snapshot())
+        if ch.get("bokm", 0) + ch.get("%bmk", 0) < 1:
+            raise RuntimeError(f"책갈피 '{o['name']}'이(가) 들어가지 않았습니다")
+        return f"책갈피 {o['name']}: {say_changes(ch)}"
+
+    def bookmarks(self):
+        x = self.hwp.GetTextFile("HWPML2X", "") or ""
+        names = []
+        for tag in re.findall(r"<[^>]+>", x):
+            if "bookmark" in tag.lower():
+                m = re.search(r'(?:^|[ <])Name="([^"]*)"', tag)
+                if m and m.group(1) not in names:
+                    names.append(m.group(1))
+        return names
+
+    def op_bookmark_list(self, o):
+        names = self.bookmarks()
+        return f"책갈피 {len(names)}개: " + (", ".join(names) or "없음")
+
+    def op_ruby(self, o):
+        def go():
+            self.select_target(o)
+            base = (self.hwp.GetTextFile("UNICODE", "saveblock:true") or "").rstrip("\r\n")
+            if not self.action("DutmalChars", {"ResultText": base, "SubText": o["text"], "PosType": 1 if o.get("below") else 0}):
+                raise RuntimeError("덧말 넣기 실패")
+            self.body()
+        return self.checked("덧말", go, {"ctrl": "tdut", "delta": 1})
+
+    def op_track_changes(self, o):
+        do = o.get("do") or ("on" if o.get("on") is True else "off" if o.get("on") is False or o.get("off") is True else "state")
+        state = lambda: "켜짐" if self.hwp.IsTrackChange else "꺼짐"
+        if do in ("accept_all", "reject_all"):
+            name = "TrackChangeApplyAll" if do == "accept_all" else "TrackChangeCancelAll"
+            self.body()
+            msg = self.checked("변경 내용 " + ("모두 받기" if do == "accept_all" else "모두 버리기"), lambda: self.run(name))
+            return f"{msg} · 기록 {state()}"
+        if do in ("on", "off"):
+            want = do == "on"
+            if want == bool(self.hwp.IsTrackChange):
+                return f"변경 내용 기록 이미 {state()}"
+            self.hwp.IsTrackChange = int(want)
+            if want != bool(self.hwp.IsTrackChange):
+                raise RuntimeError(f"변경 내용 기록을 {'켜지' if want else '끄지'} 못했습니다(한컴이 IsTrackChange 값을 받지 않음)")
+            return f"변경 내용 기록 {state()}"
+        return "변경 내용 기록 " + state()
+
+    def _pictures(self):
+        out, c = [], self.hwp.HeadCtrl
+        while c:
+            if c.CtrlID == "gso":
+                out.append(c)
+            c = c.Next
+        return out
+
+    def op_caption(self, o):
+        def go():
+            if "table" in o:
+                self.enter_table(int(o["table"]))
+                if not self.run("TableCaption"):
+                    raise RuntimeError("표 캡션 넣기 실패")
+            else:
+                pics = self._pictures()
+                if "after" in o:
+                    self.goto({"after": o["after"], "nth": o.get("nth", 1)})
+                    here = self.pos()
+                    pics = [c for c in pics if self._anchor(c) >= here]
+                    pic = pics[0] if pics else None
+                else:
+                    n = int(o.get("image", 1))
+                    pic = pics[n - 1] if 1 <= n <= len(pics) else None
+                if pic is None:
+                    raise ValueError(f"캡션을 달 그림이 없습니다(그림 {len(self._pictures())}개)")
+                self.body()
+                self.hwp.SetPosBySet(pic.GetAnchorPos(0))
+                self.hwp.FindCtrl()
+                if not self.run("ShapeObjAttachCaption"):
+                    raise RuntimeError("그림 캡션 넣기 실패")
+            self.run("MoveListEnd")
+            self.text(o["text"])
+            self.body()
+        return self.checked("캡션", go, {"ctrl": "atno", "delta": 1})
+
+    def headings(self, levels):
+        names = {v: k for k, v in self.styles().items()}
+        st, ps = self.hwp.HParameterSet.HStyle, self.hwp.HParameterSet.HParaShape
+        out, i = [], 0
+        self.body()
+        while self.hwp.SetPos(0, i, 0) and self.hwp.GetPos()[1] == i:
+            self.hwp.HAction.GetDefault("Style", st.HSet)
+            m = re.fullmatch(r"개요 (\d+)", names.get(st.Apply, ""))
+            lvl = int(m.group(1)) if m else None
+            if lvl is None:
+                self.hwp.HAction.GetDefault("ParagraphShape", ps.HSet)
+                if ps.HeadingType == 1:
+                    lvl = ps.Level + 1
+            if lvl and lvl <= levels:
+                page = self.hwp.KeyIndicator()[3]
+                self.select_paras(i)
+                title = ((self.hwp.GetTextFile("UNICODE", "saveblock:true") or "").strip().splitlines() or [""])[0].strip()
+                self.run("Cancel")
+                if title:
+                    out.append((i, lvl, title, page))
+            i += 1
+        return out
+
+    def op_toc(self, o):
+        if o.get("field"):
+            raise ValueError("한컴 차례 필드는 만들 수 없습니다: 이 한컴(2024)의 MakeContents는 개요·그림 차례에서 서버 예외로 멈추고 스타일 차례는 빈 차례를 만듭니다. field 없이 쓰면 제목과 쪽 번호를 직접 넣은 차례를 만듭니다")
+        levels = int(o.get("levels", 3))
+        heads = self.headings(levels)
+        if not heads:
+            raise ValueError(f"차례에 넣을 제목이 없습니다(개요 1~{levels} 스타일이나 개요 수준 문단)")
+        st = self.styles()
+        title = o.get("title", "차례")
+
+        def line_style(name):
+            if name in st:
+                self.action("Style", {"Apply": st[name]})
+
+        def go():
+            place = o if any(k in o for k in ("at", "after", "before", "para_end")) else {"at": "start"}
+            self.goto(place)
+            self.run("BreakPara", "MoveLeft")
+            first = self.pos()[1]
+            line_style("차례 제목")
+            self.text(title)
+            for _, lvl, t, page in heads:
+                self.run("BreakPara")
+                line_style(f"차례 {lvl}")
+                self.text(f"{t}\t{page}")
+            fixed = self.headings(levels)
+            fixed = [h for h in fixed if not first <= h[0] <= first + len(heads)]
+            for k, (h, f) in enumerate(zip(heads, fixed)):
+                if f[3] != h[3]:
+                    self.select_paras(first + 1 + k)
+                    self.action("InsertText", {"Text": f"{h[2]}\t{f[3]}"})
+            self.body()
+        msg = self.checked("차례", go, {"chars": "+"})
+        return f"{msg} · 제목 {len(heads)}개 · 직접 만든 차례(한컴 차례 필드 아님)"
 
     def op_replace(self, o):
         find, to = o["find"], o.get("to", "")

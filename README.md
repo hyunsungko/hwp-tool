@@ -23,7 +23,8 @@ Read, edit, create and convert Korean HWP/HWPX documents — from Claude Code or
 | HWP ↔ HWPX 변환 | `convert 파일.hwp -o 파일.hwpx` | 아니오 (HWPX → HWP는 윈도) |
 | 쪽 모양 그대로 HTML로 (2단·머리말·쪽 번호 포함) | `convert 파일.hwpx -o 파일.html` | 아니오 (Node.js 20+, kordoc). 한컴 「HTML+」는 `--engine com` |
 | PDF·DOCX 등으로 변환, 쪽 그림, 두 문서 비교 | `convert`·`render`·`compare` | 예 (`render`는 한컴이 없으면 kordoc 조판) |
-| 시험지 조판·점검 | `exam build`·`exam check` | 예 |
+| 조판(단 나누기, 낱말 잘림, 쪽 끝 제목, N쪽에 맞추기) | `typeset 파일 -o 결과 --all` | 예 |
+| 내용·구조 검수(표 구조, 수치, 안 채운 자리, 참조 번호 등 20가지) | `write`·`edit` 뒤 저절로 | 아니오 |
 
 명령과 ops 목록 전체: [skills/hwp-tool/SKILL.md](skills/hwp-tool/SKILL.md), [reference/ops.md](skills/hwp-tool/reference/ops.md)
 

@@ -347,6 +347,8 @@ def hwpx_para(p, ctx=None):
                 text.append(hwpx_t(el))
             elif el.tag == f"{HP}tbl":
                 extra += hwpx_table(el, ctx)
+            elif el.tag == f"{HP}dutmal":
+                text.append(f"{el.findtext(f'{HP}mainText', '')}({el.findtext(f'{HP}subText', '')})")
             elif el.tag == f"{HP}compose":
                 text.append(el.get("composeText", ""))
             elif el.tag == f"{HP}secPr":
@@ -830,19 +832,37 @@ def cmd_write(a):
         to_hwp = a.output.lower().endswith(".hwp")
         polish = hancom_installed() and not getattr(a, "no_polish", False)
         target = a.output + ".tmp.hwpx" if (to_hwp or polish) else a.output
-        for line in md_write.write(src, target, getattr(a, "header", None), os.path.dirname(os.path.abspath(a.file)),
-                                    getattr(a, "style", "report")):
-            if "실패" in line:
-                print(line, file=sys.stderr)
+        report = getattr(a, "style", "report") == "report"
+        a.report_cli = {"theme": getattr(a, "theme", None), "cover": getattr(a, "cover", None), "toc": getattr(a, "toc", None)}
+        try:
+            toc = report and md_write.settings(src, a.report_cli)[1]["toc"]
+        except ValueError as e:
+            sys.exit(str(e))
+        a.toc_numbers = "0" if toc and polish and not to_hwp else None
+        import concurrent.futures
+        import hwp_timing
+        pool = concurrent.futures.ThreadPoolExecutor(1)
+        with hwp_timing.stage("만들기(md_write)"):
+            for line in md_write.write(src, target, getattr(a, "header", None), os.path.dirname(os.path.abspath(a.file)),
+                                        getattr(a, "style", "report"), cli=a.report_cli, numbers=placeholders(a, src)):
+                if "실패" in line:
+                    print(line, file=sys.stderr)
+        tail = polish and not to_hwp and report and not getattr(a, "no_check", False)
+        if tail:
+            a.tight = pool.submit(build_tight, a, src)
         if polish:
-            polish_layout(target, a.output)
+            polish_layout(target, a.output, seed=not getattr(a, "no_check", False))
             os.remove(target)
-            if not to_hwp and getattr(a, "style", "report") == "report" and not getattr(a, "no_check", False):
+            if tail:
                 fix_lonely_titles(a.output)
                 pull_back_tail(a, src)
+            if a.toc_numbers:
+                fill_toc(a, src)
         elif to_hwp:
             hwpx_to_hwp_direct(target, a.output)
             os.remove(target)
+        if toc and not a.toc_numbers:
+            print("차례: 한컴 줄 배치가 없어(또는 .hwp로 저장해) 쪽 번호 없이 항목만 넣음", file=sys.stderr)
         print(f"Markdown → {'HWP' if to_hwp else 'HWPX'}({getattr(a, 'style', 'report')}"
               f"{', 한컴 줄 배치' if polish else ''}) · {time.time() - t:.1f}초 · 저장: {a.output}", file=sys.stderr)
     else:
@@ -858,29 +878,98 @@ def cmd_write(a):
     run_qa(a, strict=True)
 
 
-def short_tails(path):
+def placeholders(a, src):
+    import md_write
+    if not getattr(a, "toc_numbers", None):
+        return None
+    cli = getattr(a, "report_cli", None)
+    return ["0"] * len(md_write.toc_entries(src, cli, os.path.dirname(os.path.abspath(a.file))))
+
+
+def page_texts(path):
+    import collections
+    import tempfile
+    import pdfplumber
+    import hwp_check
+    from hwp_com import Session
+    with tempfile.TemporaryDirectory() as td:
+        pdf = os.path.join(td, "doc.pdf")
+        with Session() as hwp:
+            hwp_check._open(hwp, path)
+            if not hwp.SaveAs(pdf, "PDF", ""):
+                return None
+        out = []
+        with pdfplumber.open(pdf) as doc:
+            for pg in doc.pages:
+                lines = collections.OrderedDict()
+                for ch in pg.chars:
+                    if ch["text"].strip():
+                        lines.setdefault(round(ch["top"] / 3), []).append(ch)
+                out.append(["".join(c["text"] for c in sorted(lines[k], key=lambda c: c["x0"])) for k in sorted(lines)])
+        return out
+
+
+def fill_toc(a, src):
+    import md_write
+    import hwpx_direct as X
+    from hwp_com import Session
+    import hwp_typeset as ts
+    entries = md_write.toc_entries(src, a.report_cli, os.path.dirname(os.path.abspath(a.file)))
+    texts = page_texts(a.output)
+    nums = md_write.toc_numbers(entries, texts) if texts else None
+    ops = md_write.toc_fill_ops(X.Hwpx(a.output), entries, nums) if nums else None
+    if not ops:
+        print("차례: 제목이 놓인 쪽을 찾지 못해 쪽 번호를 비워 둠", file=sys.stderr)
+        nums = [""] * len(entries)
+        ops = md_write.toc_fill_ops(X.Hwpx(a.output), entries, nums) or []
+    tmp, laid = a.output + ".toc.hwpx", a.output + ".toc_laid.hwpx"
+    for _ in X.edit(a.output, tmp, ops):
+        pass
+    with Session() as hwp:
+        ts.relayout(hwp, tmp, laid)
+    os.remove(tmp)
+    os.replace(laid, a.output)
+    if nums and nums[0] != "":
+        print(f"차례: 항목 {len(entries)}개에 쪽 번호를 넣음(본문 첫 쪽 = 1)", file=sys.stderr)
+
+
+def short_tails(path, skip=0):
     import hwp_qa
-    rep = hwp_qa.inspect(path, None, strict=True)
+    rep = hwp_qa.inspect(path, None, strict=True, images=False)
     n = 0
     for p in rep["문제"]:
         m = re.search(r"쪽 아래 (\d+)%가 빔", p.get("내용", "")) if p.get("종류") == "쪽 아래 빈 곳" else None
-        if m and int(m.group(1)) >= 80:
+        if m and int(m.group(1)) >= 80 and (p.get("쪽") or 0) > skip:
             n += 1
     return n, rep.get("쪽수") or rep.get("pages") or 0
 
 
+def build_tight(a, src):
+    import md_write
+    tmp = a.output + ".tight.tmp.hwpx"
+    for _ in md_write.write(src, tmp, getattr(a, "header", None), os.path.dirname(os.path.abspath(a.file)), "report",
+                            tight=True, cli=getattr(a, "report_cli", None), numbers=placeholders(a, src)):
+        pass
+    return tmp
+
+
 def pull_back_tail(a, src):
     import md_write
-    before, _ = short_tails(a.output)
+    opts = md_write.settings(src, getattr(a, "report_cli", None))[1]
+    skip = int(opts["cover"]) + int(bool(opts["toc"]))
+    before, _ = short_tails(a.output, skip)
     if not before:
+        if getattr(a, "tight", None):
+            os.remove(a.tight.result())
         return
-    tmp, alt = a.output + ".tight.tmp.hwpx", a.output + ".tight.hwpx"
-    for line in md_write.write(src, tmp, getattr(a, "header", None), os.path.dirname(os.path.abspath(a.file)), "report", tight=True):
-        pass
-    polish_layout(tmp, alt)
+    import hwp_timing
+    with hwp_timing.stage("좁힌 판 기다리기"):
+        tmp = a.tight.result() if getattr(a, "tight", None) else build_tight(a, src)
+    alt = a.output + ".tight.hwpx"
+    polish_layout(tmp, alt, seed=True)
     os.remove(tmp)
     fix_lonely_titles(alt)
-    after, _ = short_tails(alt)
+    after, _ = short_tails(alt, skip)
     if after < before:
         os.replace(alt, a.output)
         print(f"몇 줄만 넘어간 쪽 {before - after}곳: 줄 간격을 조금 줄여 앞 쪽에 넣음", file=sys.stderr)
@@ -892,14 +981,14 @@ def fix_lonely_titles(path, rounds=2):
     import hwp_qa
     import hwp_qa_layout
     for _ in range(rounds):
-        rep = hwp_qa.inspect(path, None, strict=True)
+        rep = hwp_qa.inspect(path, None, strict=True, images=False)
         nums = sorted({p["표"] for p in rep["문제"] if p.get("종류") == "쪽 끝 표 제목" and p.get("표")})
         if not nums:
             return
         tmp = path + ".fix.hwpx"
         if not hwp_qa_layout.break_before_titles(path, tmp, nums):
             return
-        polish_layout(tmp, path)
+        polish_layout(tmp, path, seed=True)
         os.remove(tmp)
         print(f"쪽 끝 표 제목 {len(nums)}곳: 그 표를 통째로 옮기는 표로 바꾸고 다시 배치함", file=sys.stderr)
 
@@ -908,8 +997,10 @@ def run_qa(a, strict):
     if getattr(a, "no_check", False) or not a.output.lower().endswith((".hwp", ".hwpx")):
         return
     import hwp_qa
+    import hwp_timing
     folder = os.path.join(a.check, "검수") if getattr(a, "check", None) else None
-    rep = hwp_qa.inspect(a.output, folder, strict=strict)
+    with hwp_timing.stage("최종 검수"):
+        rep = hwp_qa.inspect(a.output, folder, strict=strict)
     for line in hwp_qa.summary(rep):
         print(line, file=sys.stderr)
     if any(p["수준"] == "오류" for p in rep["문제"]):
@@ -972,18 +1063,23 @@ def lonely_headers(d):
     return n
 
 
-def polish_layout(src, out):
+def polish_layout(src, out, seed=False):
     import tempfile
+    import hwp_timing
     import hwp_typeset as ts
     import hwpx_direct as X
     from hwp_com import Session
+
+    def relay(hwp, a, b):
+        with hwp_timing.stage("한컴 줄 배치(열기·저장)"):
+            return ts.relayout(hwp, a, b)
     steps = [(0, 100), (-2, 100), (-4, 100), (-5, 98), (-5, 96), (-6, 94), (-6, 92)]
     body_max = 4
     work = tempfile.mkdtemp(prefix="hwppolish_")
     base, cur = os.path.join(work, "laid.hwpx"), os.path.join(work, "cur.hwpx")
     level = {}
     with Session() as hwp:
-        ts.relayout(hwp, src, base)
+        relay(hwp, src, base)
         cur_src = base
         for rnd in range(len(steps)):
             d = X.Hwpx(cur_src)
@@ -1008,7 +1104,7 @@ def polish_layout(src, out):
                 d.touch(paras[i])
             tmp = os.path.join(work, f"r{rnd}.hwpx")
             d.save(tmp)
-            ts.relayout(hwp, tmp, cur)
+            relay(hwp, tmp, cur)
             cur_src = cur
         loose_base = os.path.join(work, "loose_base.hwpx")
         shutil.copy(cur_src, loose_base)
@@ -1027,7 +1123,7 @@ def polish_layout(src, out):
                     d.touch(paras[i])
             tmp, laid2 = os.path.join(work, f"l{sp}.hwpx"), os.path.join(work, f"l{sp}_laid.hwpx")
             d.save(tmp)
-            ts.relayout(hwp, tmp, laid2)
+            relay(hwp, tmp, laid2)
             now = loose_lines(X.Hwpx(laid2))
             for i, (n, v) in list(best.items()):
                 if n and now.get(i, 0) < n:
@@ -1046,25 +1142,37 @@ def polish_layout(src, out):
             tmp = os.path.join(work, "loose.hwpx")
             d.save(tmp)
             cur_src = os.path.join(work, "loose_laid.hwpx")
-            ts.relayout(hwp, tmp, cur_src)
+            relay(hwp, tmp, cur_src)
         d = X.Hwpx(cur_src)
         moved = lonely_headers(d)
         if moved:
             tmp = os.path.join(work, "head.hwpx")
             d.save(tmp)
             cur_src = os.path.join(work, "head_laid.hwpx")
-            ts.relayout(hwp, tmp, cur_src)
+            relay(hwp, tmp, cur_src)
             print(f"머리 줄만 남던 표 {moved}개를 다음 쪽으로", file=sys.stderr)
-        if not hwp.Open(os.path.abspath(cur_src), "", ts.OPEN_OPT):
-            raise RuntimeError("한컴이 다듬은 파일을 열지 못함")
-        pages = hwp.PageCount
-        if not hwp.SaveAs(os.path.abspath(out), "HWP" if out.lower().endswith(".hwp") else "HWPX", ""):
-            raise RuntimeError(f"저장하지 못함(다른 프로그램에서 열려 있는지 확인): {out}")
+        with hwp_timing.stage("다듬은 판 열기·저장"):
+            if not hwp.Open(os.path.abspath(cur_src), "", ts.OPEN_OPT):
+                raise RuntimeError("한컴이 다듬은 파일을 열지 못함")
+            pages = hwp.PageCount
+            if not hwp.SaveAs(os.path.abspath(out), "HWP" if out.lower().endswith(".hwp") else "HWPX", ""):
+                raise RuntimeError(f"저장하지 못함(다른 프로그램에서 열려 있는지 확인): {out}")
+        if seed:
+            import hwp_qa
+            hwp_qa.export_open(hwp, out)
         hwp.Clear(1)
     print(f"다듬기: 조정한 문단 {len(level)} · 남은 잘림 문단 {len(split)} · {pages}쪽", file=sys.stderr)
 
 
 def hwpx_to_hwp_direct(src, out):
+    exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "hwpx2hwp.exe" if os.name == "nt" else "hwpx2hwp")
+    if os.path.exists(exe):
+        import subprocess
+        p = subprocess.run([exe, src, out], capture_output=True, creationflags=0x00000008 if os.name == "nt" else 0)
+        if not p.returncode:
+            for w in p.stdout.decode("utf-8", "replace").splitlines():
+                print("변환 경고:", w, file=sys.stderr)
+            return
     import hwpx2hwp
     for w in hwpx2hwp.convert(src, out):
         print("변환 경고:", w, file=sys.stderr)
@@ -1082,10 +1190,11 @@ def cmd_convert(a):
         print(f"직접 경로(hwpx2hwp) · 저장: {a.output}", file=sys.stderr)
         return
     if direct and ext == ".hwpx" and is_ole(a.file):
-        import hwp5_to_hwpx
-        for w in hwp5_to_hwpx.convert(a.file, a.output):
+        import hwpx_direct
+        _, how, warns = hwpx_direct.hwp_to_hwpx_direct(a.file, a.output)
+        for w in warns:
             print("변환 경고:", w, file=sys.stderr)
-        print(f"직접 경로(hwp5_to_hwpx) · 저장: {a.output}", file=sys.stderr)
+        print(f"직접 경로({how}) · 저장: {a.output}", file=sys.stderr)
         return
     if ext in (".html", ".htm") and a.engine != "com":
         p = run_kordoc(["render", a.file, "--format", "html", "-o", a.output], capture=True)
@@ -1127,8 +1236,7 @@ def layout_mode(a):
     return m
 
 
-def relayout_in_place(path):
-    import hwp_check
+def relayout_in_place(path, seed=False):
     from hwp_com import Session
     fmt = "HWP" if path.lower().endswith(".hwp") else "HWPX"
     tmp = path + ".relayout" + os.path.splitext(path)[1]
@@ -1137,8 +1245,14 @@ def relayout_in_place(path):
             raise RuntimeError("한컴이 결과 파일을 열지 못함: " + path)
         _ = hwp.PageCount
         hwp.SaveAs(os.path.abspath(tmp), fmt, "")
+        if seed:
+            import hwp_qa
+            hwp_qa.export_open(hwp, tmp)
         hwp.Clear(1)
     os.replace(tmp, path)
+
+
+COM_ONLY_OPS = {"action", "memo", "bookmark", "bookmark.list", "ruby", "toc", "caption", "track_changes"}
 
 
 def edit_engine(a, ops):
@@ -1149,7 +1263,7 @@ def edit_engine(a, ops):
     new = a.file.lower() == "new"
     src_hwp = not new and is_ole(a.file)
     out_hwp = a.output.lower().endswith(".hwp")
-    if any(o.get("op") == "action" for o in ops):
+    if any(o.get("op") in COM_ONLY_OPS for o in ops):
         return "com"
     if any(o.get("op") == "image" and (o.get("over") or o.get("float")) for o in ops):
         return "direct"
@@ -1202,7 +1316,7 @@ def cmd_edit(a):
         print(f"직접 경로 · {time.time() - t:.1f}초 · 저장: {a.output}", file=sys.stderr)
     if engine != "com" and a.output.lower().endswith((".hwp", ".hwpx")):
         if layout_mode(a) == "hancom":
-            relayout_in_place(a.output)
+            relayout_in_place(a.output, seed=not a.no_check)
             print("줄 배치: 한컴으로 다시 짜서 써 둠(--layout none이면 생략)", file=sys.stderr)
         else:
             print("줄 배치: 없음 — 한컴 데스크톱은 열 때 다시 짠다. 한컴 뷰어·웹 한글·모바일은 확인 안 됨", file=sys.stderr)
@@ -1270,21 +1384,37 @@ def cmd_outline(a):
     print(json.dumps(hwpx_direct.outline(a.file), ensure_ascii=False, indent=1))
 
 
+ACTION_SYN = {}
+for _g in (("넣기", "입력", "삽입", "넣", "추가"), ("지우기", "삭제", "지우", "없애기"), ("고치기", "수정", "편집", "바꾸기", "변경"),
+           ("만들기", "생성", "작성"), ("보이기", "보기", "표시"), ("숨기기", "감추기"), ("합치기", "병합"), ("나누기", "분할"),
+           ("붙이기", "붙여넣기"), ("복사", "복사하기"), ("글자", "문자"), ("그림", "이미지"), ("셀", "칸"), ("줄", "행"),
+           ("열", "칸"), ("문단", "단락"), ("쪽", "페이지"), ("찾기", "검색"), ("저장", "저장하기"), ("인쇄", "프린트"),
+           ("굵게", "진하게", "볼드"), ("기울임", "이탤릭"), ("취소선", "가운데줄"), ("되돌리기", "실행취소"), ("확대축소", "확대", "줌")):
+    for _w in _g:
+        ACTION_SYN[_w] = tuple(dict.fromkeys(ACTION_SYN.get(_w, ()) + _g))
+
+
 def cmd_actions(a):
     here = os.path.dirname(os.path.abspath(__file__))
-    path = os.path.join(here, "data", "actions.json")
-    if not os.path.exists(path):
-        sys.exit("액션 표(data/actions.json)는 이 배포에 들어 있지 않습니다. 한컴이 공개한 '한글 오토메이션 액션 테이블'을 보세요.")
-    data = json.load(open(path, encoding="utf-8"))
-    q = (a.query or "").lower()
+    data = json.load(open(os.path.join(here, "data", "actions.json"), encoding="utf-8"))
+    qs = (a.query or "").lower().split()
+    sets = data["sets"]
+    hits = []
     for name, v in sorted(data["actions"].items()):
-        if q and q not in name.lower() and q not in (v.get("set") or "").lower():
-            continue
-        line = name + (f"  [셋 {v['set']}]" if v.get("set") else "")
-        if a.items and v.get("set") in data["sets"]:
-            items = data["sets"][v["set"]]["items"]
-            line += "\n    " + ", ".join(f"{k}:{x['type']}" + (f"={x['default']}" if "default" in x else "") for k, x in items.items())
+        st = sets.get(v.get("set") or "", {})
+        say = v.get("desc") or v.get("words") or ""
+        hay = " ".join([name, v.get("set") or "", v.get("desc") or "", v.get("words") or "", st.get("desc", "")]).lower()
+        flat = hay.replace(" ", "")
+        if all(any(x in hay or x in flat for x in ACTION_SYN.get(q, (q,))) for q in qs):
+            hits.append((name, v, st, say))
+    for name, v, st, say in hits:
+        line = name + (f" — {say}" if say else "") + (f"  [셋 {v['set']}" + (f": {st['desc']}" if st.get("desc") else "") + "]" if v.get("set") else "")
+        if a.items and st.get("items"):
+            for k, x in st["items"].items():
+                line += chr(10) + f"    {k}:{x['type']}" + (f"={x['default']}" if "default" in x else "") + (f"  {x['desc']}" if x.get("desc") else "")
         print(line)
+    if not hits:
+        print("맞는 액션이 없습니다. 낱말을 줄이거나 영어 이름의 일부로 찾아보세요.", file=sys.stderr)
 
 
 def may_use_hancom(a):
@@ -1340,14 +1470,18 @@ def cmd_form_fill(a):
                                 check=a.check, no_check=a.no_check, layout=a.layout))
 
 
+def cmd_typeset(a):
+    import hwp_typeset
+    from hwp_com import Session
+    guard_out(a.file, a.output)
+    if not any(getattr(a, k[0]) not in (None, False) for k in hwp_typeset.PASSES) and not a.all:
+        sys.exit("할 일을 하나 이상 고르세요: --columns --balance --fix-words --keep-headings --no-orphans --fit-pages --break-before --all")
+    with Session() as hwp:
+        hwp_typeset.run(hwp, a.file, a.output, a)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
-    if len(sys.argv) > 1 and sys.argv[1] == "exam":
-        if hancom_installed():
-            import hwp_hidden
-            hwp_hidden.reexec_hidden()
-        import hwp_exam
-        sys.exit(hwp_exam.main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] in ("lint", "redact", "kordoc"):
         cmd_kordoc_pass(argparse.Namespace(cmd=sys.argv[1], args=sys.argv[2:]))
     ap = argparse.ArgumentParser(description="HWP·HWPX 읽기·쓰기·고치기·변환")
@@ -1374,10 +1508,14 @@ def main():
     p.add_argument("--engine", choices=["auto", "com", "direct"], default="auto", help="direct = 한컴 없이(Markdown만)")
     p.add_argument("--style", choices=["report", "paper"], default="report", help="report=보고서 · paper=2단 논문(요약·3선 표·각주·참고문헌)")
     p.add_argument("--header", help="머리말 글(기본: 첫 제목)")
+    p.add_argument("--theme", help="보고서 색: navy(기본)·green·teal·burgundy·gray·orange 또는 #RRGGBB")
+    p.add_argument("--cover", action="store_const", const="yes", help="보고서 첫 쪽에 표지를 넣는다")
+    p.add_argument("--toc", nargs="?", const="1", choices=["0", "1", "2"], help="표지 다음에 차례 쪽(2면 ### 소제목까지, 0이면 끔)")
     p.add_argument("--polish", action="store_true", help="(기본으로 켜짐 — 옛 인자) 한컴이 있으면 줄 배치를 짜고 낱말 잘림을 다듬는다")
     p.add_argument("--no-polish", action="store_true", help="한컴 줄 배치·다듬기를 하지 않는다")
     p.add_argument("--no-check", action="store_true", help="저장 뒤 검수(쪽 그림·남은 기호·빈 쪽·쪽 끝 제목 등)를 건너뛴다")
     p.add_argument("--check", metavar="폴더", help="검수 쪽 그림을 이 폴더에(기본: 임시 폴더)")
+    p.add_argument("--timing", action="store_true", help="단계마다 걸린 초를 찍는다")
     p = sub.add_parser("convert"); p.add_argument("file"); p.add_argument("-o", "--output", required=True)
     p.add_argument("--engine", choices=["auto", "com", "direct"], default="auto",
                    help="direct = 한컴 없이(HWPX ↔ HWP는 우리 변환기 hwpx2hwp·hwp5_to_hwpx). auto = 한컴이 있으면 한컴")
@@ -1392,6 +1530,7 @@ def main():
     p.add_argument("--no-check", action="store_true", help="저장 뒤 검수(빈 쪽·남은 기호·넘친 글 등)를 건너뛴다")
     p.add_argument("--layout", choices=["auto", "hancom", "none"], default="auto",
                    help="직접 경로 결과의 줄 배치: auto=한컴이 있으면 한컴으로 다시 짜서 써 둠, none=줄 배치 없이 둠")
+    p.add_argument("--timing", action="store_true", help="단계마다 걸린 초를 찍는다")
     p = sub.add_parser("render"); p.add_argument("file"); p.add_argument("-o", "--output", required=True)
     p.add_argument("--dpi", type=int, default=80); p.add_argument("--pages", help="예: 1-3")
     p.add_argument("--engine", choices=["auto", "hancom", "kordoc"], default="auto", help="auto = 한컴이 있으면 한컴, 없으면 kordoc 조판")
@@ -1406,7 +1545,26 @@ def main():
     p = sub.add_parser("check"); p.add_argument("file"); p.add_argument("--roundtrip", metavar="폴더")
     p = sub.add_parser("outline"); p.add_argument("file")
     p = sub.add_parser("actions"); p.add_argument("query", nargs="?"); p.add_argument("--items", action="store_true")
+    p = sub.add_parser("typeset", help="문서 마무리 조판(아무 문서나): 단·단 균형·낱말 끊김·제목 붙이기·외톨이 줄·쪽 맞춤·쪽 나눔")
+    p.add_argument("file"); p.add_argument("-o", "--output", required=True)
+    p.add_argument("--columns", type=int, help="본문을 N단으로"); p.add_argument("--gap-mm", type=float, default=8.0)
+    p.add_argument("--line", action="store_true", help="단 사이에 선"); p.add_argument("--section", type=int, help="이 구역만(1부터)")
+    p.add_argument("--balance", action="store_true", help="여러 단 구역의 마지막 쪽 단 높이를 고르게")
+    p.add_argument("--fix-words", action="store_true", help="줄 끝에서 잘린 낱말을 자간으로 맞춤")
+    p.add_argument("--max-squeeze", type=int, default=10, help="자간 줄이기 한도(%%)"); p.add_argument("--max-stretch", type=int, default=10, help="자간 늘리기 한도(%%)")
+    p.add_argument("--keep-headings", action="store_true", help="제목이 쪽·단 끝에 홀로 남지 않게")
+    p.add_argument("--no-orphans", action="store_true", help="문단 첫 줄·끝 줄이 홀로 쪽에 남지 않게")
+    p.add_argument("--fit-pages", type=int, help="N쪽에 들어가게(문단 간격 → 줄 간격 → 자간 → 본문 글자 크기 순, 한도 안에서)")
+    p.add_argument("--break-before", help="이 글(정규식)과 맞는 문단 앞에서 쪽을 나눔")
+    p.add_argument("--all", action="store_true", help="--keep-headings --no-orphans --fix-words --balance")
     a = ap.parse_args()
+    if getattr(a, "timing", False):
+        os.environ["HWP_TIMING"] = "1"
+    if os.environ.get("HWP_TIMING") == "1":
+        import atexit
+        import hwp_hidden
+        import hwp_timing
+        atexit.register(hwp_timing.total, "전체(숨긴 데스크톱 안)" if hwp_hidden.on_hidden() else "전체")
     if a.cmd == "read" and read_rust(a):
         return
     if may_use_hancom(a):
@@ -1416,7 +1574,7 @@ def main():
      "export-json": cmd_export_json, "import-json": cmd_import_json, "write": cmd_write, "convert": cmd_convert,
      "edit": cmd_edit, "render": cmd_render, "compare": cmd_compare, "check": cmd_check, "outline": cmd_outline,
      "actions": cmd_actions, "diff": cmd_diff, "lint": cmd_kordoc_pass, "redact": cmd_kordoc_pass,
-     "kordoc": cmd_kordoc_pass, "form-map": cmd_form_map, "form-fill": cmd_form_fill}[a.cmd](a)
+     "kordoc": cmd_kordoc_pass, "form-map": cmd_form_map, "form-fill": cmd_form_fill, "typeset": cmd_typeset}[a.cmd](a)
 
 
 if __name__ == "__main__":

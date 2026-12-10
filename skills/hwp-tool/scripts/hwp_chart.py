@@ -44,7 +44,8 @@ def parse(spec):
     return c
 
 
-def render(c, out_png):
+def render(c, out_png, palette=None):
+    palette = palette or PALETTE
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -53,7 +54,7 @@ def render(c, out_png):
     xs = list(range(len(c["x"])))
     n = len(c["series"])
     for k, (name, ys) in enumerate(c["series"]):
-        col = PALETTE[k % len(PALETTE)]
+        col = palette[k % len(palette)]
         if c["type"] == "line":
             ax.plot(xs, ys, marker="o", color=col, linewidth=1.8, label=name or None)
             pts = [(x, y) for x, y in zip(xs, ys)]
@@ -100,10 +101,10 @@ def render(c, out_png):
     return out_png
 
 
-def render_block(spec, base_dir="."):
+def render_block(spec, base_dir=".", palette=None):
     c = parse(spec)
     out = os.path.join(tempfile.mkdtemp(prefix="hwpchart_"), "chart.png")
-    render(c, out)
+    render(c, out, palette)
     return out, c.get("title", ""), c["width_mm"]
 
 

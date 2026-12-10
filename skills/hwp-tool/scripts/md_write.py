@@ -1,18 +1,81 @@
 import os
 import re
+from dataclasses import dataclass
 
 import hwpx_direct as X
 
-NAVY, ACCENT, GRAY, LIGHT = "#1F3864", "#C55A11", "#8C96A8", "#DCE6F2"
-LABEL, TOTAL = "#F7F8FB", "#EEF1F7"
-THEME, TINT, HAIR = "#1F3864", "#E8EDF5", "#C5CCD8"
-RULE, LINE, HEADF = THEME, HAIR, TINT
-ANNEXF, TOTALF = THEME, TINT
 MARGINS = {"left": 20, "right": 20, "top": 15, "bottom": 15, "header": 10, "footer": 10}
 BODY_W = 170
+PT = 0.3528
 PAGE_BODY_MM = 297 - 15 - 15 - 10 - 10
 HEAD, BODYF, TABLEF = "HY헤드라인M", "휴먼명조", "맑은 고딕"
 REPORTF = "맑은 고딕"
+
+
+@dataclass(frozen=True)
+class Theme:
+    main: str
+    tint: str
+    hair: str
+    text_on_main: str
+    font: str
+    panel: str
+    divider: str
+    figure: str
+    chart: tuple
+
+
+def _rgb(c):
+    return [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def mix(a, b, t):
+    return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(_rgb(a), _rgb(b)))
+
+
+def luminance(c):
+    k = [v / 255 for v in _rgb(c)]
+    k = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in k]
+    return 0.2126 * k[0] + 0.7152 * k[1] + 0.0722 * k[2]
+
+
+def contrast(a, b):
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def derive_theme(main):
+    main = main.upper()
+    for _ in range(40):
+        tint = mix(main, "#FFFFFF", 0.9)
+        if contrast(main, "#FFFFFF") >= 4.5 and contrast(main, tint) >= 4.5 and contrast("#000000", tint) >= 4.5:
+            break
+        main = mix(main, "#000000", 0.08)
+    return Theme(main, tint, mix(main, "#FFFFFF", 0.74), "#FFFFFF", REPORTF, mix(main, "#FFFFFF", 0.95),
+                 mix(main, "#FFFFFF", 0.76), main,
+                 (main, mix(main, "#FFFFFF", 0.5), "#8C96A8", mix(main, "#000000", 0.4), "#B8860B", "#6B6B6B"))
+
+
+THEMES = {
+    "navy": Theme("#1F3864", "#E8EDF5", "#C5CCD8", "#FFFFFF", REPORTF, "#F3F6FB", "#C9D3E3", "#C55A11",
+                  ("#2F4C8F", "#C55A11", "#6B8E23", "#8C96A8", "#B8860B", "#4F81BD")),
+    "green": derive_theme("#1E6B45"),
+    "teal": derive_theme("#0F6470"),
+    "burgundy": derive_theme("#7A1F3D"),
+    "gray": derive_theme("#404A57"),
+    "orange": derive_theme("#B4531A"),
+}
+
+
+def theme_of(v):
+    v = (v or "navy").strip().strip("\"'")
+    if v.lower() in THEMES:
+        return THEMES[v.lower()]
+    if re.fullmatch(r"#?[0-9A-Fa-f]{6}", v):
+        return derive_theme("#" + v.lstrip("#"))
+    raise ValueError(f"색 이름 '{v}'을(를) 모릅니다. 쓸 수 있는 것: {', '.join(THEMES)} 또는 #RRGGBB")
+
+
 HANG_MM = 4.5
 BODY = {"font": REPORTF, "size": 10.5, "align": "justify", "line_spacing": 160, "before_pt": 0, "after_pt": 4,
         "word_wrap": "word", "widow_orphan": True}
@@ -25,7 +88,7 @@ STYLE = {
     "annex": {"font": REPORTF, "size": 15, "bold": True, "after_pt": 8, "keep_with_next": True, "word_wrap": "word"},
     "note": {"font": REPORTF, "size": 8.5, "align": "left", "left_mm": 0, "indent_mm": -2.6, "line_spacing": 140,
              "before_pt": 1, "after_pt": 1, "color": "#555555", "word_wrap": "word"},
-    3: {"font": REPORTF, "size": 11.5, "bold": True, "color": THEME, "before_pt": 6, "after_pt": 3, "keep_with_next": True,
+    3: {"font": REPORTF, "size": 11.5, "bold": True, "color": None, "before_pt": 6, "after_pt": 3, "keep_with_next": True,
         "word_wrap": "word"},
     4: {"font": REPORTF, "size": 11, "bold": True, "before_pt": 6, "after_pt": 3, "keep_with_next": True, "word_wrap": "word"},
     "bullet": {**BODY, "align": "left", "left_mm": 0, "indent_mm": -HANG_MM, "after_pt": 3},
@@ -289,8 +352,10 @@ def cell(c, r):
 
 
 class Ops:
-    def __init__(self, width_mm, base_dir):
+    def __init__(self, width_mm, base_dir, theme=None):
         self.ops, self.n, self.w, self.dir, self.fig = [], 0, width_mm, base_dir, 0
+        self.t = theme or THEMES["navy"]
+        self.entries = []
         self.page_break = False
         self.body_started = False
         self.numbers_right = False
@@ -312,29 +377,32 @@ class Ops:
         self.add({"op": "table.create", "table": outer, "cell": cell_ref, "data": data, "col_widths_mm": widths, **kw})
         return self.n
 
-    def title(self, text, sub=None):
+    def title(self, text, sub=None, page_break=False):
+        th = self.t
         size = next((z for z in (20, 19, 18, 17, 16, 15) if text_mm(text, z, bold=True) <= self.w - 6), 16)
-        t = self.table([[text]], [self.w], font=REPORTF, size=size, bold=True, color=THEME, align="left", pad_pt=0,
+        t = self.table([[text]], [self.w], font=REPORTF, size=size, bold=True, color=th.main, align="left", pad_pt=0,
                        cell_line_spacing=130, cell_margin_mm=1.0, cell_margin_v_mm=2.5, out_margin_mm={"left": 0, "right": 0, "top": 0, "bottom": 2},
-                       table_align="left", word_wrap="word")
+                       table_align="left", word_wrap="word", **({"page_break": True} if page_break else {}))
         self.add({"op": "table.border", "table": t, "cells": "A1", **NONE},
-                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "1.0mm", "color": THEME, "sides": "top"},
-                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "0.25mm", "color": THEME, "sides": "bottom"})
+                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "1.0mm", "color": th.main, "sides": "top"},
+                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "0.25mm", "color": th.main, "sides": "bottom"})
         if sub:
             self.add({"op": "p", "runs": runs(sub), **STYLE["subtitle"]})
 
     def banner(self, tag, name, page_break=False):
+        th = self.t
+        self.entries.append((0, tag, name))
         size = next((z for z in (15, 14, 13, 12) if text_mm(name, z, bold=True) <= self.w - 30), 12)
         tw = max(16.0, round(text_mm(tag, 14, bold=True) + 8, 1))
         tb = self.table([[tag, name]], [tw, round(self.w - tw, 1)], font=REPORTF, size=size, bold=True, align="left", pad_pt=0,
                         cell_line_spacing=130, cell_margin_mm=3.0, cell_margin_v_mm=2.4, out_margin_mm={"left": 0, "right": 0, "top": 0, "bottom": 2},
                         table_align="left", word_wrap="word", page_break=page_break, keep_with_next="chain")
         self.add({"op": "table.border", "table": tb, "cells": "A1:B1", **NONE},
-                 {"op": "table.fill", "table": tb, "cells": "A1", "color": THEME},
-                 {"op": "table.fill", "table": tb, "cells": "B1", "color": TINT},
-                 {"op": "char", "table": tb, "cells": "A1", "color": "#FFFFFF", "size": 14},
-                 {"op": "char", "table": tb, "cells": "B1", "color": THEME},
-                 {"op": "table.border", "table": tb, "cells": "A1:B1", "line": "solid", "width": "0.5mm", "color": THEME, "sides": "top"},
+                 {"op": "table.fill", "table": tb, "cells": "A1", "color": th.main},
+                 {"op": "table.fill", "table": tb, "cells": "B1", "color": th.tint},
+                 {"op": "char", "table": tb, "cells": "A1", "color": th.text_on_main, "size": 14},
+                 {"op": "char", "table": tb, "cells": "B1", "color": th.main},
+                 {"op": "table.border", "table": tb, "cells": "A1:B1", "line": "solid", "width": "0.5mm", "color": th.main, "sides": "top"},
                  {"op": "table.align", "table": tb, "cells": "A1", "h": "center", "v": "middle"},
                  {"op": "table.align", "table": tb, "cells": "B1", "h": "left", "v": "middle"})
         self.body_started = False
@@ -347,6 +415,7 @@ class Ops:
             self.sect, t = int(m.group(1)), m.group(2).strip()
         else:
             self.sect += 1
+        self.entries.append((1, str(self.sect), t))
         if self.body_started and not page_break:
             self.add({"op": "p", "text": "", **STYLE["gap"], "keep_with_next": True})
         self.body_started = True
@@ -354,9 +423,9 @@ class Ops:
                         cell_line_spacing=120, cell_margin_mm=1.8, cell_margin_v_mm=0.9, out_margin_mm={"left": 0, "right": 0, "top": 1.5, "bottom": 1.8},
                         table_align="left", word_wrap="word", page_break=page_break, keep_with_next="chain")
         self.add({"op": "table.border", "table": tb, "cells": "A1:B1", **NONE},
-                 {"op": "table.fill", "table": tb, "cells": "A1", "color": THEME},
-                 {"op": "char", "table": tb, "cells": "A1", "color": "#FFFFFF", "size": 10.5},
-                 {"op": "table.border", "table": tb, "cells": "B1", "line": "solid", "width": "0.25mm", "color": THEME, "sides": "bottom"},
+                 {"op": "table.fill", "table": tb, "cells": "A1", "color": self.t.main},
+                 {"op": "char", "table": tb, "cells": "A1", "color": self.t.text_on_main, "size": 10.5},
+                 {"op": "table.border", "table": tb, "cells": "B1", "line": "solid", "width": "0.25mm", "color": self.t.main, "sides": "bottom"},
                  {"op": "table.align", "table": tb, "cells": "A1", "h": "center", "v": "middle"},
                  {"op": "table.align", "table": tb, "cells": "B1", "h": "left", "v": "middle"})
 
@@ -365,6 +434,7 @@ class Ops:
         m = re.match(r"^((?:붙임|별첨|부록|첨부)\s*\d*)[.)]?\s*(.*)$", t)
         tag, name = (m.group(1).strip(), m.group(2).strip()) if m else (t, "")
         if not name:
+            self.entries.append((0, "", t))
             self.add({"op": "p", "runs": [{"text": t, "bold": True}], **STYLE["annex"], "page_break_before": True})
             return
         self.banner(tag, name, page_break=True)
@@ -425,7 +495,7 @@ class Ops:
         small = nr - hr <= 12 or size < 9
         kw = {"inline": True} if small else {"inline": False, "split": "CELL"}
         t = self.table(data, widths, font=TABLEF, size=size, spacing=-3, header=hr > 0, header_rows=max(hr, 1),
-                       header_fill=HEADF, align="center", word_wrap="word", pad_pt=0, cell_line_spacing=130, cell_margin_mm=margin,
+                       header_fill=self.t.tint, align="center", word_wrap="word", pad_pt=0, cell_line_spacing=130, cell_margin_mm=margin,
                        cell_margin_v_mm=vmargin, out_margin_mm={"left": 0, "right": 0, "top": 0.8, "bottom": 2.0},
                        table_align="left", keep_with_next="chain" if keep_next else False, **kw)
         if hg:
@@ -441,11 +511,11 @@ class Ops:
         for r1, r2 in vgroups:
             self.add({"op": "table.merge", "table": t, "cells": f"B{r1 + 1}:B{r2 + 1}"})
         self.add({"op": "table.border", "table": t, "cells": f"A1:{last}", **NONE},
-                 {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.12mm", "color": HAIR, "sides": "horz"},
-                 {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.4mm", "color": THEME, "sides": "top,bottom"})
+                 {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.12mm", "color": self.t.hair, "sides": "horz"},
+                 {"op": "table.border", "table": t, "cells": f"A1:{last}", "line": "solid", "width": "0.4mm", "color": self.t.main, "sides": "top,bottom"})
         if hr:
             self.add({"op": "table.border", "table": t, "cells": f"A{hr}:{cell(nc - 1, hr - 1)}", "line": "solid", "width": "0.25mm",
-                      "color": THEME, "sides": "bottom"},
+                      "color": self.t.main, "sides": "bottom"},
                      {"op": "char", "table": t, "cells": f"A1:{cell(nc - 1, hr - 1)}", "bold": True})
         if hr:
             self.add({"op": "table.align", "table": t, "cells": f"A1:{cell(nc - 1, hr - 1)}", "h": "center", "v": "middle"})
@@ -465,34 +535,90 @@ class Ops:
             for r in totals:
                 row = f"{cell(1 if any(g[0] < r <= g[1] for g in groups) else 0, r)}:{cell(nc - 1, r)}"
                 self.add({"op": "char", "table": t, "cells": row, "bold": True},
-                         {"op": "table.fill", "table": t, "cells": row, "color": TOTALF})
+                         {"op": "table.fill", "table": t, "cells": row, "color": self.t.tint})
         return t
 
     def callout(self, text):
         t = self.table([[text]], [self.w], font=REPORTF, size=10.5, pad_pt=0, word_wrap="word", table_align="left",
                        cell_margin_mm=3.0, cell_margin_v_mm=1.8, out_margin_mm={"left": 0, "right": 0, "top": 1.5, "bottom": 1.5})
         self.add({"op": "table.border", "table": t, "cells": "A1", **NONE},
-                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "1.0mm", "color": THEME, "sides": "left"},
-                 {"op": "table.fill", "table": t, "cells": "A1", "color": TINT},
+                 {"op": "table.border", "table": t, "cells": "A1", "line": "solid", "width": "1.0mm", "color": self.t.main, "sides": "left"},
+                 {"op": "table.fill", "table": t, "cells": "A1", "color": self.t.tint},
                  {"op": "char", "table": t, "cells": "A1", "color": "#1A1A1A"})
 
     def kpi(self, rows):
-        n = len(rows)
-        outer = self.table([["핵심 지표"], [""]], [self.w], font=HEAD, size=13, color="#FFFFFF", pad_pt=4, table_align="center")
-        self.add({"op": "table.fill", "table": outer, "cells": "A1", "color": NAVY},
-                 {"op": "table.border", "table": outer, "cells": "A1:A2", "line": "solid", "width": "0.5mm", "color": NAVY, "sides": "outside"},
-                 {"op": "table.fill", "table": outer, "cells": "A2", "color": "#F3F6FB"})
+        n, th = len(rows), self.t
+        outer = self.table([["핵심 지표"], [""]], [self.w], font=HEAD, size=13, color=th.text_on_main, pad_pt=4, table_align="center")
+        self.add({"op": "table.fill", "table": outer, "cells": "A1", "color": th.main},
+                 {"op": "table.border", "table": outer, "cells": "A1:A2", "line": "solid", "width": "0.5mm", "color": th.main, "sides": "outside"},
+                 {"op": "table.fill", "table": outer, "cells": "A2", "color": th.panel})
         vals = [r[0] for r in rows]
         names = [r[1] if len(r) > 1 else "" for r in rows]
         notes = [r[2] if len(r) > 2 else "" for r in rows]
         w = round((self.w - 8) / n, 1)
         inner = self.nested(outer, "A2", [vals, names, notes], [w] * n, font=TABLEF, size=10, align="center", pad_pt=1.5)
         self.add({"op": "table.border", "table": inner, "cells": f"A1:{cell(n - 1, 2)}", **NONE},
-                 {"op": "table.border", "table": inner, "cells": f"A1:{cell(n - 1, 2)}", "line": "solid", "width": "0.12mm", "color": "#C9D3E3", "sides": "vert"},
-                 {"op": "char", "table": inner, "cells": f"A1:{cell(n - 1, 0)}", "font": HEAD, "size": 22, "color": ACCENT},
-                 {"op": "char", "table": inner, "cells": f"A2:{cell(n - 1, 1)}", "bold": True, "color": NAVY},
+                 {"op": "table.border", "table": inner, "cells": f"A1:{cell(n - 1, 2)}", "line": "solid", "width": "0.12mm", "color": th.divider, "sides": "vert"},
+                 {"op": "char", "table": inner, "cells": f"A1:{cell(n - 1, 0)}", "font": HEAD, "size": 22, "color": th.figure},
+                 {"op": "char", "table": inner, "cells": f"A2:{cell(n - 1, 1)}", "bold": True, "color": th.main},
                  {"op": "char", "table": inner, "cells": f"A3:{cell(n - 1, 2)}", "size": 9, "color": "#595959"})
         self.add({"op": "p", "text": "", "size": 6})
+
+    def bar(self, widths, fills, size, top_mm=0.0):
+        t = self.table([[""] * len(widths)], widths, font=REPORTF, size=size, pad_pt=0, cell_line_spacing=100,
+                       cell_margin_mm=0, cell_margin_v_mm=0, out_margin_mm={"left": 0, "right": 0, "top": top_mm, "bottom": 0},
+                       table_align="left")
+        self.add({"op": "table.border", "table": t, "cells": f"A1:{cell(len(widths) - 1, 0)}", **NONE})
+        for c, f in enumerate(fills):
+            if f:
+                self.add({"op": "table.fill", "table": t, "cells": cell(c, 0), "color": f})
+
+    def spacer(self, mm_):
+        self.add({"op": "p", "text": "", "size": 2, "line_spacing": 100, "before_pt": round(max(0.0, mm_) / PT, 1), "after_pt": 0})
+
+    def cover(self, title, label, bottom):
+        th, w = self.t, self.w
+        room = w - 12
+        size = next((z for z in (30, 28, 26, 24) if text_mm(title, z, bold=True) <= room * 2), 22)
+        lines = max(1, -(-text_mm(title, size, bold=True) // room) + (1 if text_mm(title, size, bold=True) > room else 0))
+        a, b, c = round(w * 0.56, 1), round(w * 0.2, 1), round(w * 0.12, 1)
+        self.bar([a, b, c, round(w - a - b - c, 1)], [th.main, th.hair, th.tint, None], 14)
+        self.spacer(58)
+        self.add({"op": "p", "runs": [{"text": label}], "font": REPORTF, "size": 13, "bold": True, "color": th.main,
+                  "align": "left", "line_spacing": 150, "before_pt": 0, "after_pt": 6, "word_wrap": "word"})
+        self.add({"op": "p", "runs": [{"text": title}], "font": REPORTF, "size": size, "bold": True, "color": th.main,
+                  "align": "left", "line_spacing": 130, "before_pt": 0, "after_pt": 0, "word_wrap": "word", "keep_lines": True})
+        self.bar([28.0, round(w - 28, 1)], [th.main, None], 3, top_mm=6)
+        used = 6 + 58 + 13 * PT * 1.5 + 6 * PT + lines * size * PT * 1.3 + 8 + len(bottom) * 8 + 4
+        self.spacer(212 - used)
+        for k, s in enumerate(bottom):
+            self.add({"op": "p", "runs": [{"text": s}], "font": REPORTF, "size": 13 if k == 0 and len(bottom) > 1 else 11,
+                      "bold": k == 0 and len(bottom) > 1, "color": "#333333" if k == 0 else "#555555",
+                      "align": "left", "line_spacing": 150, "before_pt": 0, "after_pt": 2, "word_wrap": "word"})
+        self.bar([round(w * 0.78, 1), round(w - round(w * 0.78, 1), 1)], [th.main, th.tint], 6, top_mm=3)
+
+    def contents(self, entries, numbers=None, page_break=False):
+        th, w = self.t, self.w
+        self.title("차례", page_break=page_break)
+        self.add({"op": "page_hide", "at": "end", "header": True, "page_number": True})
+        if not entries:
+            return
+        parts = any(e[0] == 0 for e in entries)
+        gap = round(1.3 / PT, 1)
+        for i, (lv, tag, text) in enumerate(entries):
+            ind = {0: 0.0, 1: 6.0 if parts else 0.0, 2: 12.0 if parts else 6.0}[lv]
+            label = (f"{tag}  {text}" if lv == 0 else f"{tag}. {text}" if lv == 1 else text).strip()
+            size, bold = (11, True) if lv == 0 else ((10.5, not parts) if lv == 1 else (10, False))
+            if lv == 0 and i:
+                self.bar([w], [None], 1, top_mm=1.0)
+                self.add({"op": "table.border", "table": self.n, "cells": "A1", "line": "solid", "width": "0.12mm",
+                          "color": th.hair, "sides": "top"})
+            num = str(numbers[i]) if numbers is not None and i < len(numbers) else None
+            self.add({"op": "p", "runs": [{"text": label if num is None else f"{label}\t{num}"}], "font": REPORTF,
+                      "size": size, "bold": bold, **({"color": th.main} if lv == 0 else {}), "align": "left",
+                      "left_mm": ind, "line_spacing": 130, "before_pt": gap + (round(4 / PT, 1) if i == 0 else 0),
+                      "after_pt": gap, "word_wrap": "word", "keep_lines": True,
+                      **({"tab_right": "dot"} if num is not None else {})})
 
     def image(self, cap, path, keep_next=False, width_mm=None):
         p = path if os.path.isabs(path) else os.path.join(self.dir, path)
@@ -503,7 +629,7 @@ class Ops:
 
     def chart(self, spec, keep_next=False):
         import hwp_chart
-        path, cap, width = hwp_chart.render_block(spec, self.dir)
+        path, cap, width = hwp_chart.render_block(spec, self.dir, self.t.chart)
         self.image(cap, path, keep_next=keep_next, width_mm=min(self.w, width))
 
 
@@ -525,14 +651,77 @@ def bullet_runs(v):
     return [{"text": m.group(1), "bold": True}, {"text": " "}] + runs(v[m.end():])
 
 
-def to_ops(md, header=None, base_dir=".", width_mm=BODY_W):
-    bs = blocks(md)
-    o, title = Ops(width_mm, base_dir), None
+OFF = {"0", "no", "false", "off", "아니오", "끔", "없음"}
+
+
+def settings(md, cli=None):
+    meta, md = front_matter(md)
+    cli = {k: v for k, v in (cli or {}).items() if v is not None}
+
+    def get(k):
+        return cli[k] if k in cli else meta.get(k)
+    cover, toc = get("cover"), get("toc")
+    on = lambda v: v not in (None, "", False) and str(v).strip().lower() not in OFF
+    return md, {"theme": theme_of(get("theme")), "cover": on(cover), "toc": (2 if str(toc).strip() == "2" else 1) if on(toc) else 0,
+                "org": meta.get("org"), "date": meta.get("date"), "subtitle": meta.get("subtitle")}
+
+
+def split_title(bs):
+    if not bs or bs[0][0] != "h1":
+        return None, None, bs
+    bs = list(bs)
+    title = plain(bs.pop(0)[1])
+    sub = bs.pop(0)[1] if bs and bs[0][0] == "p" and len(bs[0][1]) < 80 else None
+    return title, sub, bs
+
+
+def heads(bs, depth, base_dir=".", width_mm=BODY_W):
+    o = Ops(width_mm, base_dir)
+    o.chart = lambda *a, **k: None
+    body_ops(o, bs)
+    return [e for e in o.entries if e[0] <= depth]
+
+
+def toc_entries(md, cli=None, base_dir=".", width_mm=BODY_W):
+    md, opts = settings(md, cli)
+    return heads(split_title(blocks(md))[2], opts["toc"], base_dir, width_mm)
+
+
+def to_ops(md, header=None, base_dir=".", width_mm=BODY_W, cli=None, numbers=None, tight=False):
+    md, opts = settings(md, cli)
+    title, sub, bs = split_title(blocks(md))
+    o = Ops(width_mm, base_dir, opts["theme"])
     o.add({"op": "page", "paper": "A4", "margins_mm": dict(MARGINS)})
-    if bs and bs[0][0] == "h1":
-        title = plain(bs.pop(0)[1])
-        sub = bs.pop(0)[1] if bs and bs[0][0] == "p" and len(bs[0][1]) < 80 else None
+    front = opts["cover"] or opts["toc"]
+    if opts["cover"]:
+        o.cover(title or "", opts["subtitle"] or "보고서",
+                [x for x in (opts["org"], opts["date"]) if x] or ([plain(sub)] if sub else []))
+    if opts["toc"]:
+        o.contents(heads(bs, opts["toc"], base_dir, width_mm), numbers, page_break=opts["cover"])
+    start = len(o.ops)
+    shown = bool(title) and not opts["cover"]
+    if front and (shown or not (bs and bs[0][0] == "h1")):
+        o.add({"op": "p", "text": "", "size": 2, "page_break_before": True})
+    if shown:
         o.title(title, sub)
+    body_ops(o, bs)
+    if front:
+        o.ops.insert(start + 1, {"op": "page_number_restart", "at": "end", "number": 1})
+    if tight:
+        tighten(o.ops[start:])
+    if opts["cover"]:
+        o.add({"op": "page_hide"})
+    if header:
+        o.add({"op": "header", "text": header, "align": "right"})
+    o.add({"op": "page_number", "pos": "bottom-center", "format": "digit", "side": "-"})
+    if opts["theme"].font != REPORTF:
+        for op in o.ops:
+            if op.get("font") == REPORTF:
+                op["font"] = opts["theme"].font
+    return o.ops
+
+
+def body_ops(o, bs):
     lead = set()
     glue = set()
     for k, (kind, v) in enumerate(bs):
@@ -573,7 +762,8 @@ def to_ops(md, header=None, base_dir=".", width_mm=BODY_W):
         elif kind == "h2":
             o.chapter(v)
         elif kind == "h3":
-            o.add({"op": "p", "runs": [dict(r, bold=True) for r in runs(plain(v))], **STYLE[3]})
+            o.entries.append((2, "", plain(v)))
+            o.add({"op": "p", "runs": [dict(r, bold=True) for r in runs(plain(v))], **STYLE[3], "color": o.t.main})
         elif kind == "p" and NOTE.match(v):
             more = nxt[0] == "p" and NOTE.match(nxt[1])
             o.add({"op": "p", "runs": note_runs(v), **STYLE["note"], "keep_with_next": k in glue})
@@ -582,7 +772,7 @@ def to_ops(md, header=None, base_dir=".", width_mm=BODY_W):
         elif kind == "p":
             o.add({"op": "p", "runs": runs(v), **BODY, "keep_with_next": (before_obj and len(v) < 160) or k in glue})
         elif kind == "bullet":
-            o.add({"op": "p", "runs": [{"text": "■", "color": THEME, "size": 8}, {"text": " "}] + bullet_runs(v), **STYLE["bullet"], **({"keep_with_next": True} if k in lead else {})})
+            o.add({"op": "p", "runs": [{"text": "■", "color": o.t.main, "size": 8}, {"text": " "}] + bullet_runs(v), **STYLE["bullet"], **({"keep_with_next": True} if k in lead else {})})
         elif kind == "number":
             o.add({"op": "p", "runs": runs(v), **STYLE["number"]})
         elif kind == "quote":
@@ -595,10 +785,6 @@ def to_ops(md, header=None, base_dir=".", width_mm=BODY_W):
             o.chart(v, keep_next=(k - 1 not in glue) and (nxt[0] == "table" or (nxt[0] == "p" and bool(NOTE.match(nxt[1])))))
         elif kind == "kpi":
             o.kpi(v)
-    if header:
-        o.add({"op": "header", "text": header, "align": "right"})
-    o.add({"op": "page_number", "pos": "bottom-center", "format": "digit", "side": "-"})
-    return o.ops
 
 
 PAPER_BODY = {"font": BODYF, "size": 10, "align": "justify", "line_spacing": 160, "indent_mm": 3.5, "word_wrap": "word"}
@@ -765,8 +951,52 @@ def tighten(ops):
     return ops
 
 
-def write(md, out_hwpx, header=None, base_dir=".", style="report", tight=False):
-    ops = to_paper_ops(md, header, base_dir) if style == "paper" else to_ops(md, header, base_dir)
-    if tight and style != "paper":
-        ops = tighten(ops)
-    yield from X.edit(None, out_hwpx, ops)
+def write(md, out_hwpx, header=None, base_dir=".", style="report", tight=False, cli=None, numbers=None):
+    if style == "paper":
+        yield from X.edit(None, out_hwpx, to_paper_ops(md, header, base_dir))
+        return
+    yield from X.edit(None, out_hwpx, to_ops(md, header, base_dir, cli=cli, numbers=numbers, tight=tight))
+
+
+def squash(s):
+    return re.sub(r"\s+", "", s or "")
+
+
+def toc_numbers(entries, page_texts):
+    lines = [(pg, squash(t)) for pg, texts in enumerate(page_texts) for t in texts]
+    pos = next((k for k, (_, t) in enumerate(lines) if t == "차례"), None)
+    if pos is None:
+        return None
+    keys = [(squash(text)[:10], squash(tag)) for _, tag, text in entries]
+    found = []
+    for key, tag in keys + keys:
+        while pos < len(lines) and not lines[pos][1].startswith((key, tag + key, tag + "." + key)):
+            pos += 1
+        if pos >= len(lines):
+            return None
+        found.append(lines[pos][0])
+        pos += 1
+    toc_last = found[len(keys) - 1]
+    return [pg - toc_last for pg in found[len(keys):]]
+
+
+def toc_paras(d, entries):
+    body = d.body()
+    at, out = 0, []
+    for _, tag, text in entries:
+        key = squash(text)[:10]
+        while at < len(body) and not ("\t" in X.para_text(body[at]) and key in squash(X.para_text(body[at]).split("\t")[0])):
+            at += 1
+        if at >= len(body):
+            return None
+        out.append(at)
+        at += 1
+    return out
+
+
+def toc_fill_ops(d, entries, nums):
+    ks = toc_paras(d, entries) if entries else None
+    if not ks:
+        return None
+    return [{"op": "replace", "find": r"\t[^\t]*$", "regex": True, "to": "\t" + str(n), "scope": {"para": k}}
+            for k, n in zip(ks, nums)]

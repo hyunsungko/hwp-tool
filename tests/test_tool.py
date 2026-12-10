@@ -148,26 +148,6 @@ class HwpWrite(unittest.TestCase):
         self.assertEqual([x for x in texts(back) if x], [x for x in texts(os.path.join(FIX, "sample.hwpx")) if x])
 
 
-class Exam(unittest.TestCase):
-
-    def test_assemble(self):
-        import hwp_exam
-        cfg = hwp_exam.load_form("example.json")
-        data = json.load(open(os.path.join(ROOT, "examples", "exam_items.json"), encoding="utf-8"))
-        out = os.path.join(tempfile.mkdtemp(), "exam.hwpx")
-        n = hwp_exam.assemble(os.path.join(SCRIPTS, "forms", "example_template.hwpx"), data, cfg, out)
-        self.assertEqual(n, sum(len(g) for g in data["과목"]))
-        its = hwp_exam.items_in(X.Hwpx(out), cfg)
-        self.assertEqual(len(its), n)
-
-    def test_template_builder(self):
-        out = os.path.join(tempfile.mkdtemp(), "t.hwpx")
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "examples", "make_exam_template.py"), out],
-                           capture_output=True, text=True, encoding="utf-8")
-        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-        self.assertTrue(os.path.getsize(out) > 1000)
-
-
 class BrokenText(unittest.TestCase):
     def test_lone_surrogate_and_control_char(self):
         s = hwp5_to_hwpx.fix_surrogates("a\udba0b\x01c\ud83d\ude00")

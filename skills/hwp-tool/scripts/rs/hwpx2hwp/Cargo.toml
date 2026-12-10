@@ -1,0 +1,14 @@
+[package]
+name = "hwpx2hwp"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+cfb = "0.14"
+miniz_oxide = "0.9"
+roxmltree = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

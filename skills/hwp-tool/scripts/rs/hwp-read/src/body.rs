@@ -349,6 +349,15 @@ impl<'t, 'a> Builder<'t, 'a> {
                 let mut r = Rd::new(&d[4..]);
                 text.push_str(&attr_text(&r.wstr()?));
             }
+            TDUT => {
+                let mut r = Rd::new(&d[4..]);
+                let main = attr_text(&r.wstr()?);
+                let sub = attr_text(&r.wstr()?);
+                text.push_str(&main);
+                text.push('(');
+                text.push_str(&sub);
+                text.push(')');
+            }
             _ if c >> 24 == b'%' as u32 => {
                 if c == UNK_FIELD {
                     let mut r = Rd::new(&d[4..]);
